@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: CC0-1.0
 
 const std = @import("std");
+const Platform = @import("tools/platform.zig").Platform;
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    const target = Platform.target(b);
+    const platform = Platform.init(b, target);
     const optimize = b.standardOptimizeOption(.{});
 
     const mod = b.addModule("fluxion_hash", .{
@@ -17,8 +19,10 @@ pub fn build(b: *std.Build) void {
     b.modules.put(b.allocator, b.dupe("fluxion_hash_native"), mod) catch @panic("out of memory");
     _ = b.option(bool, "native-hash", "Compatibility option; the C implementation is always used");
     const test_step = b.step("test", "Run native and Zig API regression tests");
-    const static = addNativePort(b, target, optimize, mod, test_step);
+    const static = addNativePort(b, target, optimize, mod, test_step, platform);
     const adapter_tests = b.addTest(.{ .name = "hash-zig-adapter-tests", .root_module = mod });
+    platform.apply(b, adapter_tests, false);
+    b.step("test-zig-bin", "Compile the Zig adapter tests without running").dependOn(&b.addInstallArtifact(adapter_tests, .{ .dest_dir = .{ .override = .{ .custom = "test" } } }).step);
     const adapter_step = b.step("test-zig-adapter", "Run the native-backed Zig API compatibility tests");
     adapter_step.dependOn(&b.addRunArtifact(adapter_tests).step);
     test_step.dependOn(adapter_step);
@@ -28,7 +32,8 @@ pub fn build(b: *std.Build) void {
     example_mod.addCSourceFile(.{ .file = b.path("examples/demo.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     example_mod.linkLibrary(static);
     const example = b.addExecutable(.{ .name = "fluxion-hash-demo", .root_module = example_mod });
-    b.installArtifact(example);
+    platform.apply(b, example, false);
+    if (!target.result.cpu.arch.isWasm()) b.installArtifact(example);
     b.step("example", "Run the C API example").dependOn(&b.addRunArtifact(example).step);
 
     // zig build docs -> zig-out/docs
@@ -58,35 +63,48 @@ fn cModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
     return m;
 }
 
-fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, api: *std.Build.Module, all_tests: *std.Build.Step) *std.Build.Step.Compile {
+fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, api: *std.Build.Module, all_tests: *std.Build.Step, platform: Platform) *std.Build.Step.Compile {
     // These artifacts contain C only. Zig is the build system and compiler
     // driver; neither the Zig implementation nor its runtime is linked in.
-    const shared = b.addLibrary(.{
-        .name = "fluxion_hash",
-        .linkage = .dynamic,
-        .root_module = cModule(b, target, optimize, true),
-    });
+    const wasm = target.result.cpu.arch.isWasm();
+    const static = b.addLibrary(.{ .name = "fluxion_hash_static", .linkage = .static, .root_module = cModule(b, target, optimize, false) });
+    platform.apply(b, static, false);
+    const shared = if (wasm) b.addExecutable(.{ .name = "fluxion_hash", .root_module = cModule(b, target, optimize, false) }) else b.addLibrary(.{ .name = "fluxion_hash", .linkage = .dynamic, .root_module = cModule(b, target, optimize, true) });
+    if (wasm) {
+        shared.entry = .disabled;
+        shared.export_memory = true;
+        shared.root_module.addCSourceFile(.{ .file = b.path("native/web.c"), .flags = &.{"-std=c11"} });
+        var symbols: std.ArrayList([]const u8) = .empty;
+        var lines = std.mem.splitScalar(u8, @embedFile("include/fluxion_hash.h"), '\n');
+        while (lines.next()) |line| {
+            if (std.mem.indexOf(u8, line, " fx_hash_")) |start| {
+                if (std.mem.indexOfScalarPos(u8, line, start, '(')) |end| symbols.append(b.allocator, line[start + 1 .. end]) catch @panic("out of memory");
+            }
+        }
+        symbols.appendSlice(b.allocator, &.{ "fx_hash_web_alloc", "fx_hash_web_free" }) catch @panic("out of memory");
+        shared.root_module.export_symbol_names = symbols.toOwnedSlice(b.allocator) catch @panic("out of memory");
+    }
+    platform.apply(b, shared, false);
     shared.installHeader(b.path("include/fluxion_hash.h"), "fluxion_hash.h");
     shared.installHeader(b.path("include/fluxion_hash.hpp"), "fluxion_hash.hpp");
-    const static = b.addLibrary(.{
-        .name = "fluxion_hash_static",
-        .linkage = .static,
-        .root_module = cModule(b, target, optimize, false),
-    });
     const install_shared = b.addInstallArtifact(shared, .{});
     const install_static = b.addInstallArtifact(static, .{});
-    const native = b.step("native", "Build and install the C library (shared and static) and C/C++ headers");
+    const native = b.step("native", "Build native libraries or WebAssembly module and archive");
     native.dependOn(&install_shared.step);
     native.dependOn(&install_static.step);
-    // Keep artifacts directly on the install step so dep.artifact() can find
-    // them when another Zig build links this package's C implementation.
+    @import("tools/platform.zig").installRuntime(b, shared, native);
     b.getInstallStep().dependOn(&install_shared.step);
     b.getInstallStep().dependOn(&install_static.step);
-
+    if (wasm) {
+        const js = b.addInstallFile(b.path("web/fluxion_hash.mjs"), "web/fluxion_hash.mjs");
+        native.dependOn(&js.step);
+        b.getInstallStep().dependOn(&js.step);
+    }
     const native_tests = b.step("test-native", "Run C, C++ and Zig differential tests for the native port");
     all_tests.dependOn(native_tests);
     const bins = b.step("test-native-bin", "Compile native test executables without running them");
     for ([_][]const u8{ "native_c.c", "native_cpp.cpp" }, 0..) |file, i| {
+        if (wasm and i == 1) continue;
         const m = b.createModule(.{
             .target = target,
             .optimize = optimize,
@@ -100,6 +118,7 @@ fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
         });
         m.linkLibrary(static);
         const exe = b.addExecutable(.{ .name = if (i == 0) "hash-c-tests" else "hash-cpp-tests", .root_module = m });
+        platform.apply(b, exe, i == 1);
         native_tests.dependOn(&b.addRunArtifact(exe).step);
         bins.dependOn(&b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .{ .custom = "test" } } }).step);
     }
@@ -112,6 +131,7 @@ fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     });
     parity.addIncludePath(b.path("include"));
     const parity_tests = b.addTest(.{ .name = "hash-parity-tests", .root_module = parity });
+    platform.apply(b, parity_tests, false);
     native_tests.dependOn(&b.addRunArtifact(parity_tests).step);
     bins.dependOn(&b.addInstallArtifact(parity_tests, .{ .dest_dir = .{ .override = .{ .custom = "test" } } }).step);
 
@@ -122,9 +142,56 @@ fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
         .imports = &.{.{ .name = "fluxion_hash", .module = api }},
     });
     const api_tests = b.addTest(.{ .name = "hash-api-tests", .root_module = regressions });
+    platform.apply(b, api_tests, false);
     all_tests.dependOn(&b.addRunArtifact(api_tests).step);
     bins.dependOn(&b.addInstallArtifact(api_tests, .{ .dest_dir = .{ .override = .{ .custom = "test" } } }).step);
     const dotnet = b.option([]const u8, "dotnet", "Path to the .NET SDK executable") orelse "dotnet";
+    const python = b.option([]const u8, "python", "Python executable for browser compiler discovery") orelse "python3";
+    const emcc = b.option([]const u8, "emcc", "Emscripten compiler (defaults to PATH or the .NET wasm-tools workload)");
+    const browser = b.addSystemCommand(&.{python});
+    browser.addFileArg(b.path("tools/build_browser.py"));
+    browser.addArgs(&.{ "--dotnet", dotnet });
+    if (emcc) |path| browser.addArgs(&.{ "--emcc", path });
+    browser.addArg("--source");
+    browser.addFileArg(b.path("native/fluxion_hash.c"));
+    browser.addArg("--include");
+    browser.addDirectoryArg(b.path("include"));
+    browser.addArg("--output");
+    browser.addFileInput(b.path("include/fluxion_hash.h"));
+    browser.addFileInput(b.path("native/crc_tables.inc"));
+    const browser_object = browser.addOutputFileArg("fluxion_hash.o");
+    b.step("browser-native", "Build the C object for .NET browser-wasm with Emscripten, driven by Zig").dependOn(&b.addInstallFile(browser_object, "browser-wasm/fluxion_hash.o").step);
+    const cpp = b.addSystemCommand(&.{python});
+    cpp.addFileArg(b.path("tools/build_browser.py"));
+    cpp.addArgs(&.{ "--dotnet", dotnet });
+    if (emcc) |path| cpp.addArgs(&.{ "--emcc", path });
+    cpp.addArg("--source");
+    cpp.addFileArg(b.path("native/fluxion_hash.c"));
+    cpp.addArg("--include");
+    cpp.addDirectoryArg(b.path("include"));
+    cpp.addArg("--cpp-test");
+    cpp.addFileArg(b.path("tests/native_cpp.cpp"));
+    cpp.addArg("--output");
+    cpp.addFileInput(b.path("include/fluxion_hash.h"));
+    cpp.addFileInput(b.path("include/fluxion_hash.hpp"));
+    cpp.addFileInput(b.path("native/crc_tables.inc"));
+    const cpp_js = cpp.addOutputFileArg("hash-cpp-web.mjs");
+    const node = b.option([]const u8, "node", "Node executable for WebAssembly tests") orelse "node";
+    const cpp_run = b.addSystemCommand(&.{node});
+    cpp_run.addFileArg(b.path("tests/run_cpp_web.mjs"));
+    cpp_run.addFileArg(cpp_js);
+    b.step("test-browser-cpp", "Run C++ WebAssembly tests in Node").dependOn(&cpp_run.step);
+    const web_test = b.step("test-web", "Run the standalone browser-compatible WebAssembly API tests");
+    if (wasm) {
+        const run = b.addSystemCommand(&.{node});
+        run.addFileArg(b.path("tests/web.mjs"));
+        run.addFileArg(shared.getEmittedBin());
+        web_test.dependOn(&run.step);
+    } else web_test.dependOn(&b.addFail("test-web requires -Dtarget=wasm32-wasi").step);
+
+    const web_bins = b.step("test-browser-bin", "Build C++ tests for a browser or Node WebAssembly runtime");
+    web_bins.dependOn(&b.addInstallFile(cpp_js, "test/hash-cpp-web.mjs").step);
+    web_bins.dependOn(&b.addInstallFile(cpp_js.dirname().path(b, "hash-cpp-web.wasm"), "test/hash-cpp-web.wasm").step);
     const managed = b.addSystemCommand(&.{ dotnet, "run", "--project" });
     managed.addFileArg(b.path("managed/Fluxion.Hash.Tests/Fluxion.Hash.Tests.csproj"));
     managed.addArgs(&.{ "--configuration", "Release" });

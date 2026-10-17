@@ -8,11 +8,17 @@
     <PackageId>Fluxion.Hash</PackageId>
     <Version>0.1.0</Version>
     <Description>C# API for the Fluxion Hash C implementation, built with Zig.</Description>
+    <FluxionHashRuntimeDir Condition="'$(FluxionHashRuntimeDir)' == ''">$(MSBuildThisFileDirectory)../../zig-out/runtimes</FluxionHashRuntimeDir>
+    <FluxionHashBrowserObject Condition="'$(FluxionHashBrowserObject)' == ''">$(MSBuildThisFileDirectory)../../zig-out/browser-wasm/fluxion_hash.o</FluxionHashBrowserObject>
+    <FluxionHashNativeDir Condition="'$(FluxionHashNativeDir)' == '' and '$(RuntimeIdentifier)' != '' and Exists('$(FluxionHashRuntimeDir)/$(RuntimeIdentifier)/native')">$(FluxionHashRuntimeDir)/$(RuntimeIdentifier)/native</FluxionHashNativeDir>
     <FluxionHashNativeDir Condition="'$(FluxionHashNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../zig-out/bin</FluxionHashNativeDir>
     <FluxionHashNativeDir Condition="'$(FluxionHashNativeDir)' == ''">$(MSBuildThisFileDirectory)../../zig-out/lib</FluxionHashNativeDir>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="$(FluxionHashNativeDir)/*fluxion_hash.so;$(FluxionHashNativeDir)/*fluxion_hash.dylib;$(FluxionHashNativeDir)/*fluxion_hash.dll"
+    <None Condition="'$(RuntimeIdentifier)' != 'browser-wasm' and '$(TargetPlatformIdentifier)' != 'android'" Include="$(FluxionHashNativeDir)/*fluxion_hash.so;$(FluxionHashNativeDir)/*fluxion_hash.dylib;$(FluxionHashNativeDir)/*fluxion_hash.dll"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="buildTransitive/Fluxion.Hash.targets" Pack="true" PackagePath="buildTransitive/Fluxion.Hash.targets" />
+    <None Include="$(FluxionHashRuntimeDir)/**/*" Pack="true" PackagePath="runtimes/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="$(FluxionHashBrowserObject)" Pack="true" PackagePath="runtimes/browser-wasm/native/fluxion_hash.o" Condition="Exists('$(FluxionHashBrowserObject)')" />
   </ItemGroup>
 </Project>

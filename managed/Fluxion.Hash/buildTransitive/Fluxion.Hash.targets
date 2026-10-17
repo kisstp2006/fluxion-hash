@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <FluxionHashRuntimeDir Condition="'$(FluxionHashRuntimeDir)' == '' and Exists('$(MSBuildThisFileDirectory)../runtimes')">$(MSBuildThisFileDirectory)../runtimes</FluxionHashRuntimeDir>
+    <FluxionHashRuntimeDir Condition="'$(FluxionHashRuntimeDir)' == ''">$(MSBuildThisFileDirectory)../../../zig-out/runtimes</FluxionHashRuntimeDir>
+    <FluxionHashBrowserObject Condition="'$(FluxionHashBrowserObject)' == '' and Exists('$(FluxionHashRuntimeDir)/browser-wasm/native/fluxion_hash.o')">$(FluxionHashRuntimeDir)/browser-wasm/native/fluxion_hash.o</FluxionHashBrowserObject>
+    <FluxionHashBrowserObject Condition="'$(FluxionHashBrowserObject)' == ''">$(MSBuildThisFileDirectory)../../../zig-out/browser-wasm/fluxion_hash.o</FluxionHashBrowserObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <NativeFileReference Include="$(FluxionHashBrowserObject)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
+    <AndroidNativeLibrary Include="$(FluxionHashRuntimeDir)/android-arm64/native/libfluxion_hash.so" Abi="arm64-v8a" Condition="Exists('$(FluxionHashRuntimeDir)/android-arm64/native/libfluxion_hash.so')" />
+    <AndroidNativeLibrary Include="$(FluxionHashRuntimeDir)/android-arm/native/libfluxion_hash.so" Abi="armeabi-v7a" Condition="Exists('$(FluxionHashRuntimeDir)/android-arm/native/libfluxion_hash.so')" />
+    <AndroidNativeLibrary Include="$(FluxionHashRuntimeDir)/android-x64/native/libfluxion_hash.so" Abi="x86_64" Condition="Exists('$(FluxionHashRuntimeDir)/android-x64/native/libfluxion_hash.so')" />
+    <AndroidNativeLibrary Include="$(FluxionHashRuntimeDir)/android-x86/native/libfluxion_hash.so" Abi="x86" Condition="Exists('$(FluxionHashRuntimeDir)/android-x86/native/libfluxion_hash.so')" />
+  </ItemGroup>
+</Project>

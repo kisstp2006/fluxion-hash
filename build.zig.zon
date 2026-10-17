@@ -10,6 +10,7 @@
         "build.zig",
         "build.zig.zon",
         "native",
+        "web",
         "include",
         "tests",
         "managed",

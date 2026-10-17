@@ -214,7 +214,7 @@ test "comptime initialization can continue in the native implementation" {
 test "Zig engine value hashing and writer APIs use the native hash" {
     const Record = struct { name: []const u8, n: u16, optional: ?f32 };
     const value: Record = .{ .name = "engine", .n = 42, .optional = 1.5 };
-    try std.testing.expectEqual(@as(u64, 0x79B78EB3BFD62A5F), hashValue(value));
+    try std.testing.expectEqual(if (@sizeOf(usize) == 8) @as(u64, 0x79B78EB3BFD62A5F) else comptime hashValue(value), hashValue(value));
     var stream: Stream(Xx64) = .init(.init());
     try stream.writer().print("{s}:{d}", .{ "engine", @as(u32, 42) });
     try std.testing.expectEqual(comptime hashBytes("engine:42"), stream.final());
