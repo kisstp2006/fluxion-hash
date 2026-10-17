@@ -36,6 +36,20 @@ public static unsafe class Hash
     { fixed (ulong* p = values) return Native.Combine(p, (nuint)values.Length); }
     public static ulong CombineUnordered(ReadOnlySpan<ulong> values)
     { fixed (ulong* p = values) return Native.CombineUnordered(p, (nuint)values.Length); }
+
+    public static uint Fnv1a32(ReadOnlySpan<byte> bytes, uint seed) => (uint)Seeded(Algorithm.Fnv1a32, bytes, seed);
+    public static ulong Fnv1a64(ReadOnlySpan<byte> bytes, ulong seed) => Seeded(Algorithm.Fnv1a64, bytes, seed);
+    private static ulong Seeded(Algorithm algorithm, ReadOnlySpan<byte> bytes, ulong seed)
+    {
+        Native.State s;
+        _ = Native.InitSeed(&s, algorithm, seed);
+        fixed (byte* p = bytes) Native.Update(&s, p, (nuint)bytes.Length);
+        return Native.Final(&s);
+    }
+    public static ulong Value<T>(T value, Algorithm algorithm = Algorithm.Xx64, ValueOptions options = default)
+    { var h = new Hasher(algorithm); h.AppendValue(value, options); return h.GetCurrentHash(); }
+    public static ulong ValueSeed<T>(ulong seed, T value, Algorithm algorithm = Algorithm.Xx64, ValueOptions options = default)
+    { var h = new Hasher(algorithm, seed); h.AppendValue(value, options); return h.GetCurrentHash(); }
 }
 
 /// <summary>Incremental hashing without native allocations. Instances are not thread safe.
@@ -44,25 +58,59 @@ public static unsafe class Hash
 public sealed unsafe class Hasher
 {
     private Native.State _state;
+    private readonly uint? _polynomial;
     public Algorithm Algorithm { get; }
+    public uint? Polynomial => _polynomial;
     public Hasher(Algorithm algorithm = Algorithm.Xx64)
     { Algorithm = algorithm; Reset(); }
     public Hasher(Algorithm algorithm, ulong seed)
     { Algorithm = algorithm; Reset(seed); }
+    public Hasher(uint polynomial, uint completedDigest = 0)
+    { Algorithm = Algorithm.Crc32; _polynomial = polynomial; Reset(completedDigest); }
     public void Reset()
     {
         fixed (Native.State* s = &_state)
-            if (Native.Init(s, Algorithm) != 0) throw new ArgumentOutOfRangeException(nameof(Algorithm));
+        {
+            if (_polynomial is uint polynomial) Native.CrcInitFrom(s, polynomial, 0);
+            else if (Native.Init(s, Algorithm) != 0) throw new ArgumentOutOfRangeException(nameof(Algorithm));
+        }
     }
     public void Reset(ulong seed)
     {
         fixed (Native.State* s = &_state)
-            if (Native.InitSeed(s, Algorithm, seed) != 0) throw new ArgumentOutOfRangeException(nameof(Algorithm));
+        {
+            if (_polynomial is uint polynomial) Native.CrcInitFrom(s, polynomial, (uint)seed);
+            else if (Native.InitSeed(s, Algorithm, seed) != 0) throw new ArgumentOutOfRangeException(nameof(Algorithm));
+        }
     }
     public void Append(ReadOnlySpan<byte> bytes)
     { fixed (Native.State* s = &_state) fixed (byte* p = bytes) Native.Update(s, p, (nuint)bytes.Length); }
     public ulong GetCurrentHash()
     { fixed (Native.State* s = &_state) return Native.Final(s); }
+    public void AppendValue<T>(T value, ValueOptions options = default)
+    {
+        var copy = _state;
+        var writer = new ValueWriter(&copy, options);
+        writer.Write(value);
+        _state = copy;
+    }
+    public void AppendSlice<T>(ReadOnlySpan<T> value, ValueOptions options = default)
+    {
+        var copy = _state;
+        var writer = new ValueWriter(&copy, options);
+        writer.WriteSlice(value);
+        _state = copy;
+    }
+}
+
+public sealed class Combiner
+{
+    private ulong _state;
+    public Combiner(ulong seed = Hash.EmptyCombination) { _state = seed; }
+    public void Add(ulong value) => _state = Hash.CombineStep(_state, value);
+    public void AddAll(ReadOnlySpan<ulong> values) { foreach (ulong value in values) Add(value); }
+    public ulong GetCurrentHash() => _state;
+    public void Reset(ulong seed = Hash.EmptyCombination) => _state = seed;
 }
 
 /// <summary>A mutable multiset hash. Adding and removing the same value restores its state.</summary>
@@ -76,4 +124,5 @@ public sealed unsafe class UnorderedCombiner
     public ulong GetCurrentHash()
     { fixed (Native.UnorderedState* s = &_state) return Native.UnorderedFinal(s); }
     public void Reset() => _state = default;
+    public void AddAll(ReadOnlySpan<ulong> values) { foreach (ulong value in values) Add(value); }
 }

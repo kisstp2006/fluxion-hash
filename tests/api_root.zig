@@ -1,81 +1,13 @@
 // SPDX-License-Identifier: CC0-1.0
-
-//! Fluxion Hash - turning bytes, values and other hashes into one number.
-//!
-//! Three pieces:
-//!
-//!   `hash`     non-cryptographic hashes: FNV-1a, MurmurHash3, xxHash64
-//!   `crc32`    CRC-32 and CRC-32C, with checksums that can be joined
-//!   `combine`  several hashes into one, in order or regardless of order
-//!
-//! Every hasher in the first two shares one shape, so swapping between them is
-//! a change of name and nothing else:
-//!
-//!   `Digest`                the type that comes out
-//!   `hash` / `hashSeed`     one shot, over a slice
-//!   `init` / `initSeed`     start a running hash
-//!   `update`                feed it more bytes, any number of times
-//!   `final`                 read the digest out, and carry on if you like
-//!
-//! Nothing here allocates, and nothing here is cryptographic: these are for
-//! hash tables, caches, dirty checks and transmission errors, not for
-//! signatures or for anything an attacker chooses the input of.
-
 const std = @import("std");
 const testing = std.testing;
-
-pub const hash = @import("hash.zig");
-pub const crc32 = @import("crc32.zig");
-pub const combine = @import("combine.zig");
-
-/// FNV-1a, 32 bits: four bytes of state, a multiply per byte. See `hash`.
-pub const Fnv1a32 = hash.Fnv1a32;
-
-/// The 64-bit one. See `hash`.
-pub const Fnv1a64 = hash.Fnv1a64;
-
-/// MurmurHash3, 32 bits out. See `hash`.
-pub const Murmur3 = hash.Murmur3;
-
-/// xxHash64, the default for anything longer than a key. See `hash`.
-pub const Xx64 = hash.Xx64;
-
-/// CRC-32 as gzip, PNG and zip mean it. See `crc32`.
-pub const Crc32 = crc32.Ieee;
-
-/// CRC-32C, the Castagnoli polynomial. See `crc32`.
-pub const Crc32c = crc32.Castagnoli;
-
-/// A `std.Io.Writer` that hashes what goes through it. See `hash`.
-pub const Stream = hash.Stream;
-
-/// The algorithm the shorthands below use.
-pub const Default = Xx64;
-
-/// Shorthand for `Xx64.hash`, so call sites read `hashing.hashBytes(b)`.
-pub fn hashBytes(bytes: []const u8) u64 {
-    return Default.hash(bytes);
-}
-
-/// Shorthand for hashing a whole value with the default algorithm. See
-/// `hash.updateValue` for what each kind of type contributes.
-pub fn hashValue(value: anytype) u64 {
-    return hash.hashValue(Default, value, .{});
-}
-
-/// Shorthand for `Crc32.hash`: the checksum, as opposed to the hash.
-pub fn checksum(bytes: []const u8) u32 {
-    return Crc32.hash(bytes);
-}
-
-test {
-    // Pull each module in so `zig build test` runs its tests too.
-    _ = hash;
-    _ = crc32;
-    _ = combine;
-    _ = @import("mix.zig");
-}
-
+const z = @import("fluxion_hash");
+const Xx64 = z.Xx64;
+const Crc32 = z.Crc32;
+const combine = z.combine;
+const hashBytes = z.hashBytes;
+const hashValue = z.hashValue;
+const checksum = z.checksum;
 test "the pieces compose" {
     // A tiny index: three blobs, each with a content hash, and one checksum
     // over the lot.

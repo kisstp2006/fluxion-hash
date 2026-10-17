@@ -28,7 +28,7 @@ internal static unsafe partial class Native
 
     static Native()
     {
-        if (AbiVersion() != 1 || StateSize() != (nuint)sizeof(State))
+        if (AbiVersion() != 2 || StateSize() != (nuint)sizeof(State))
             throw new BadImageFormatException("Fluxion.Hash native ABI does not match the managed binding.");
     }
 
@@ -115,5 +115,25 @@ internal static unsafe partial class Native
     [LibraryImport(Library, EntryPoint = "fx_hash_unordered_final")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial ulong UnorderedFinal(UnorderedState* state);
+
+    [LibraryImport(Library, EntryPoint = "fx_hash_value_integer")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial int ValueInteger(State* state, ulong low, ulong high, uint bits);
+
+    [LibraryImport(Library, EntryPoint = "fx_hash_value_integer_bytes")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial int ValueIntegerBytes(State* state, byte* bytes, uint bits);
+
+    [LibraryImport(Library, EntryPoint = "fx_hash_value_length")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial int ValueLength(State* state, ulong length, uint bits);
+
+    [LibraryImport(Library, EntryPoint = "fx_hash_value_bytes")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial int ValueBytes(State* state, byte* bytes, nuint length, uint bits);
+
+    [LibraryImport(Library, EntryPoint = "fx_hash_crc_init_from")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void CrcInitFrom(State* state, uint polynomial, uint digest);
 }
 

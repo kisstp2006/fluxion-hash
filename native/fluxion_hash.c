@@ -212,3 +212,111 @@ uint64_t fx_hash_combine_unordered(const uint64_t *values, size_t count) {
     for (size_t i = 0; i < count; ++i) fx_hash_unordered_add(&s, values[i]);
     return fx_hash_unordered_final(&s);
 }
+
+static int valid_state(const fx_hash_state *s) {
+    return s != NULL && s->algorithm >= FX_HASH_FNV1A32 && s->algorithm <= CUSTOM_CRC;
+}
+int fx_hash_value_integer(fx_hash_state *s, uint64_t low, uint64_t high, uint32_t bits) {
+    uint8_t bytes[16];
+    if (!valid_state(s) || bits > 128) return FX_HASH_INVALID_VALUE;
+    const size_t n = (bits + 7u) / 8u;
+    for (size_t i = 0; i < n; ++i) bytes[i] = (uint8_t)(i < 8 ? low >> (8 * i) : high >> (8 * (i - 8)));
+    if (bits & 7u) bytes[n - 1] &= (uint8_t)((1u << (bits & 7u)) - 1u);
+    fx_hash_update(s, bytes, n);
+    return FX_HASH_OK;
+}
+int fx_hash_value_length(fx_hash_state *s, uint64_t length, uint32_t bits) {
+    if (!bits) bits = (uint32_t)(sizeof(size_t) * 8);
+    if ((bits != 32 && bits != 64) || (bits == 32 && length > UINT32_MAX)) return FX_HASH_INVALID_VALUE;
+    return fx_hash_value_integer(s, length, 0, bits);
+}
+int fx_hash_value_integer_bytes(fx_hash_state *s, const void *little_endian, uint32_t bits) {
+    if (!valid_state(s) || (bits && !little_endian)) return FX_HASH_INVALID_VALUE;
+    const uint8_t *bytes = (const uint8_t *)little_endian;
+    const size_t whole = bits / 8u;
+    fx_hash_update(s, bytes, whole);
+    if (bits & 7u) {
+        const uint8_t last = bytes[whole] & (uint8_t)((1u << (bits & 7u)) - 1u);
+        fx_hash_update(s, &last, 1);
+    }
+    return FX_HASH_OK;
+}
+int fx_hash_value_bytes(fx_hash_state *s, const void *bytes, size_t length, uint32_t length_bits) {
+    if (length && !bytes) return FX_HASH_INVALID_VALUE;
+    const int status = fx_hash_value_length(s, length, length_bits);
+    if (status != FX_HASH_OK) return status;
+    fx_hash_update(s, bytes, length);
+    return FX_HASH_OK;
+}
+int fx_hash_value_f32(fx_hash_state *s, float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return fx_hash_value_integer(s, bits, 0, 32);
+}
+int fx_hash_value_f64(fx_hash_state *s, double value) {
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return fx_hash_value_integer(s, bits, 0, 64);
+}
+static int value_walk(fx_hash_state *s, const fx_hash_value *v, unsigned depth) {
+    if (!v) return FX_HASH_INVALID_VALUE;
+    if (depth >= 128) return FX_HASH_DEPTH_LIMIT;
+    switch (v->kind) {
+    case FX_HASH_VALUE_INTEGER:
+        if (v->bit_width > 128) return fx_hash_value_integer_bytes(s, v->bytes, v->bit_width);
+        return fx_hash_value_integer(s, v->low, v->high, v->bit_width);
+    case FX_HASH_VALUE_RAW_BYTES:
+        if (v->count && !v->bytes) return FX_HASH_INVALID_VALUE;
+        fx_hash_update(s, v->bytes, v->count);
+        return FX_HASH_OK;
+    case FX_HASH_VALUE_BYTE_SLICE:
+        return fx_hash_value_bytes(s, v->bytes, v->count, v->bit_width);
+    case FX_HASH_VALUE_SEQUENCE: case FX_HASH_VALUE_SLICE: case FX_HASH_VALUE_OPTIONAL:
+        if (v->count && !v->items) return FX_HASH_INVALID_VALUE;
+        if (v->kind == FX_HASH_VALUE_OPTIONAL) {
+            if (v->count > 1) return FX_HASH_INVALID_VALUE;
+            (void)fx_hash_value_integer(s, v->count, 0, 1);
+        } else if (v->kind == FX_HASH_VALUE_SLICE) {
+            const int status = fx_hash_value_length(s, v->count, v->bit_width);
+            if (status) return status;
+        }
+        for (size_t i = 0; i < v->count; ++i) {
+            const int status = value_walk(s, v->items + i, depth + 1);
+            if (status) return status;
+        }
+        return FX_HASH_OK;
+    case FX_HASH_VALUE_EMPTY: return FX_HASH_OK;
+    default: return FX_HASH_INVALID_VALUE;
+    }
+}
+int fx_hash_update_value(fx_hash_state *s, const fx_hash_value *value) {
+    if (!valid_state(s)) return FX_HASH_INVALID_VALUE;
+    fx_hash_state copy = *s;
+    const int status = value_walk(&copy, value, 0);
+    if (status == FX_HASH_OK) *s = copy;
+    return status;
+}
+int fx_hash_value_hash(fx_hash_algorithm algorithm, const fx_hash_value *value, uint64_t *digest) {
+    fx_hash_state s;
+    if (!digest || fx_hash_init(&s, algorithm)) return FX_HASH_INVALID_VALUE;
+    const int status = fx_hash_update_value(&s, value);
+    if (!status) *digest = fx_hash_final(&s);
+    return status;
+}
+int fx_hash_value_hash_seed(fx_hash_algorithm algorithm, uint64_t seed, const fx_hash_value *value, uint64_t *digest) {
+    fx_hash_state s;
+    if (!digest || fx_hash_init_seed(&s, algorithm, seed)) return FX_HASH_INVALID_VALUE;
+    const int status = fx_hash_update_value(&s, value);
+    if (!status) *digest = fx_hash_final(&s);
+    return status;
+}
+int fx_hash_read(fx_hash_state *s, fx_hash_read_fn read, void *context, void *scratch, size_t capacity) {
+    if (!valid_state(s) || !read || !scratch || !capacity) return FX_HASH_INVALID_VALUE;
+    for (;;) {
+        size_t length = 0;
+        if (read(context, scratch, capacity, &length)) return FX_HASH_IO_ERROR;
+        if (length > capacity) return FX_HASH_INVALID_VALUE;
+        if (!length) return FX_HASH_OK;
+        fx_hash_update(s, scratch, length);
+    }
+}

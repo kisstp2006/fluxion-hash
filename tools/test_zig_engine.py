@@ -31,14 +31,9 @@ fn portHashWalk(b: *std.Build, m: *std.Build.Module, visited: *std.AutoHashMapUn
         if (std.mem.eql(u8, name, "fluxion_hash")) {
             const replacement = replacements.getOrPut(b.allocator, child) catch @panic("out of memory");
             if (!replacement.found_existing) {
-                const reference = b.createModule(.{
-                    .root_source_file = .{ .cwd_relative = "@HASH@/src/root.zig" },
-                    .target = child.resolved_target, .optimize = child.optimize,
-                });
                 const native = b.createModule(.{
                     .root_source_file = .{ .cwd_relative = "@HASH@/native/zig/root.zig" },
                     .target = child.resolved_target, .optimize = child.optimize, .link_libc = true,
-                    .imports = &.{.{ .name = "fluxion_hash_reference", .module = reference }},
                 });
                 native.addIncludePath(.{ .cwd_relative = "@HASH@/include" });
                 native.addCSourceFile(.{

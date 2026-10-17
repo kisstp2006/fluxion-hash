@@ -1,82 +1,38 @@
 // SPDX-License-Identifier: CC0-1.0
-//! Source-compatible Zig facade over the C port. Compile-time evaluation keeps
-//! using the reference implementation: an external C function cannot run in
-//! Zig's compiler. The stored state always has the native layout, so a value
-//! initialized at comptime can continue hashing at runtime.
+//! Zig compatibility adapter for the C implementation. Compiler evaluation
+//! uses the native state format; runtime algorithms are implemented in C.
 const std = @import("std");
-const ref = @import("fluxion_hash_reference");
+const ct = @import("comptime.zig");
+const value_api = @import("values.zig");
 const c = @cImport({
     @cInclude("fluxion_hash.h");
 });
 
-fn Hasher(comptime T: type, comptime algorithm: c.fx_hash_algorithm) type {
+fn Hasher(comptime D: type, comptime algorithm: c.fx_hash_algorithm) type {
     return struct {
         const Self = @This();
-        pub const Digest = T.Digest;
+        pub const Digest = D;
         state: c.fx_hash_state,
 
-        fn fromReference(value: T) Self {
-            var s = std.mem.zeroes(c.fx_hash_state);
-            s.algorithm = algorithm;
-            switch (algorithm) {
-                c.FX_HASH_FNV1A32, c.FX_HASH_FNV1A64 => s.lanes[0] = value.state,
-                c.FX_HASH_MURMUR3 => {
-                    s.lanes[0] = value.state;
-                    s.total = value.total;
-                    s.buffered = @intCast(value.tail_len);
-                    @memcpy(s.buffer[0..value.tail_len], value.tail[0..value.tail_len]);
-                },
-                c.FX_HASH_XX64 => {
-                    s.lanes = value.acc;
-                    s.seed = value.seed;
-                    s.total = value.total;
-                    s.buffered = @intCast(value.buf_len);
-                    @memcpy(s.buffer[0..value.buf_len], value.buf[0..value.buf_len]);
-                },
-                else => unreachable,
-            }
-            return .{ .state = s };
-        }
-        fn toReference(self: Self) T {
-            return switch (algorithm) {
-                c.FX_HASH_FNV1A32, c.FX_HASH_FNV1A64 => .{ .state = @truncate(self.state.lanes[0]) },
-                c.FX_HASH_MURMUR3 => .{
-                    .state = @truncate(self.state.lanes[0]),
-                    .total = @truncate(self.state.total),
-                    .tail_len = self.state.buffered,
-                    .tail = self.state.buffer[0..4].*,
-                },
-                c.FX_HASH_XX64 => .{
-                    .acc = self.state.lanes,
-                    .seed = self.state.seed,
-                    .total = @truncate(self.state.total),
-                    .buf_len = self.state.buffered,
-                    .buf = self.state.buffer,
-                },
-                else => unreachable,
-            };
-        }
         pub fn init() Self {
-            if (@inComptime()) return fromReference(T.init());
+            if (@inComptime()) return .{ .state = ct.init(c.fx_hash_state, algorithm, if (algorithm == c.FX_HASH_FNV1A32) 0x811C9DC5 else if (algorithm == c.FX_HASH_FNV1A64) 0xCBF29CE484222325 else 0) };
             var s: Self = undefined;
             _ = c.fx_hash_init(&s.state, algorithm);
             return s;
         }
         pub fn initSeed(seed: Digest) Self {
-            if (@inComptime()) return fromReference(T.initSeed(seed));
+            if (@inComptime()) return .{ .state = ct.init(c.fx_hash_state, algorithm, seed) };
             var s: Self = undefined;
             _ = c.fx_hash_init_seed(&s.state, algorithm, seed);
             return s;
         }
         pub fn update(self: *Self, bytes: []const u8) void {
             if (@inComptime()) {
-                var value = self.toReference();
-                value.update(bytes);
-                self.* = fromReference(value);
+                ct.update(&self.state, bytes);
             } else c.fx_hash_update(&self.state, bytes.ptr, bytes.len);
         }
         pub fn final(self: Self) Digest {
-            if (@inComptime()) return self.toReference().final();
+            if (@inComptime()) return @truncate(ct.final(self.state));
             return @truncate(c.fx_hash_final(&self.state));
         }
         pub fn hash(bytes: []const u8) Digest {
@@ -93,24 +49,23 @@ fn Hasher(comptime T: type, comptime algorithm: c.fx_hash_algorithm) type {
 }
 
 pub const hash = struct {
-    pub const Fnv1a32 = Hasher(ref.Fnv1a32, c.FX_HASH_FNV1A32);
-    pub const Fnv1a64 = Hasher(ref.Fnv1a64, c.FX_HASH_FNV1A64);
-    pub const Murmur3 = Hasher(ref.Murmur3, c.FX_HASH_MURMUR3);
-    pub const Xx64 = Hasher(ref.Xx64, c.FX_HASH_XX64);
+    pub const Fnv1a32 = Hasher(u32, c.FX_HASH_FNV1A32);
+    pub const Fnv1a64 = Hasher(u64, c.FX_HASH_FNV1A64);
+    pub const Murmur3 = Hasher(u32, c.FX_HASH_MURMUR3);
+    pub const Xx64 = Hasher(u64, c.FX_HASH_XX64);
     // These describe Zig values and writers, not the hashing algorithm.
-    pub const Follow = ref.hash.Follow;
-    pub const ValueOptions = ref.hash.ValueOptions;
-    pub const updateValue = ref.hash.updateValue;
-    pub const hashValue = ref.hash.hashValue;
-    pub const hashValueSeed = ref.hash.hashValueSeed;
-    pub const Stream = ref.hash.Stream;
+    pub const Follow = value_api.Follow;
+    pub const ValueOptions = value_api.ValueOptions;
+    pub const updateValue = value_api.updateValue;
+    pub const hashValue = value_api.hashValue;
+    pub const hashValueSeed = value_api.hashValueSeed;
+    pub const Stream = value_api.Stream;
 };
 pub const crc32 = struct {
-    pub const Polynomial = ref.crc32.Polynomial;
+    pub const Polynomial = enum(u32) { ieee = 0xEDB88320, castagnoli = 0x82F63B78, koopman = 0xEB31D82E, _ };
     pub fn Crc32(comptime polynomial: Polynomial) type {
         return struct {
             const Self = @This();
-            const Reference = ref.crc32.Crc32(polynomial);
             pub const Digest = u32;
             state: c.fx_hash_state,
             pub fn init() Self {
@@ -125,9 +80,7 @@ pub const crc32 = struct {
             }
             pub fn update(self: *Self, bytes: []const u8) void {
                 if (@inComptime()) {
-                    var value: Reference = .{ .state = @truncate(self.state.lanes[0]) };
-                    value.update(bytes);
-                    self.state.lanes[0] = value.state;
+                    ct.update(&self.state, bytes);
                 } else c.fx_hash_update(&self.state, bytes.ptr, bytes.len);
             }
             pub fn final(self: Self) u32 {
@@ -139,7 +92,7 @@ pub const crc32 = struct {
                 return s.final();
             }
             pub fn combine(a: u32, b: u32, length: usize) u32 {
-                if (@inComptime()) return Reference.combine(a, b, length);
+                if (@inComptime()) return ct.crcCombine(a, b, length, @intFromEnum(polynomial));
                 return c.fx_hash_crc_combine(a, b, length, @intFromEnum(polynomial));
             }
         };
@@ -152,16 +105,20 @@ pub const crc32 = struct {
 };
 
 pub const combine = struct {
-    pub const empty: u64 = ref.combine.empty;
+    pub const empty: u64 = ct.golden;
     pub fn step(state: u64, value: u64) u64 {
-        if (@inComptime()) return ref.combine.step(state, value);
+        if (@inComptime()) return ct.step(state, value);
         return c.fx_hash_combine_step(state, value);
     }
     pub fn pair(a: u64, b: u64) u64 {
         return step(step(empty, a), b);
     }
     pub fn all(values: []const u64) u64 {
-        if (@inComptime()) return ref.combine.all(values);
+        if (@inComptime()) {
+            var state = empty;
+            for (values) |v| state = ct.step(state, v);
+            return state;
+        }
         return c.fx_hash_combine_all(values.ptr, values.len);
     }
     pub const Combiner = struct {
@@ -190,9 +147,8 @@ pub const combine = struct {
         }
         pub fn add(self: *Unordered, v: u64) void {
             if (@inComptime()) {
-                var value: ref.combine.Unordered = .{ .total = self.total, .count = self.count };
-                value.add(v);
-                self.* = .{ .total = value.total, .count = value.count };
+                self.total +%= ct.mix64(v);
+                self.count +%= 1;
             } else {
                 var value: c.fx_hash_unordered = .{ .total = self.total, .count = self.count };
                 c.fx_hash_unordered_add(&value, v);
@@ -204,9 +160,8 @@ pub const combine = struct {
         }
         pub fn remove(self: *Unordered, v: u64) void {
             if (@inComptime()) {
-                var value: ref.combine.Unordered = .{ .total = self.total, .count = self.count };
-                value.remove(v);
-                self.* = .{ .total = value.total, .count = value.count };
+                self.total -%= ct.mix64(v);
+                self.count -%= 1;
             } else {
                 var value: c.fx_hash_unordered = .{ .total = self.total, .count = self.count };
                 c.fx_hash_unordered_remove(&value, v);
@@ -214,7 +169,7 @@ pub const combine = struct {
             }
         }
         pub fn final(self: Unordered) u64 {
-            if (@inComptime()) return (ref.combine.Unordered{ .total = self.total, .count = self.count }).final();
+            if (@inComptime()) return ct.mix64(empty ^ self.total ^ (self.count *% empty));
             const value: c.fx_hash_unordered = .{ .total = self.total, .count = self.count };
             return c.fx_hash_unordered_final(&value);
         }
@@ -259,10 +214,10 @@ test "comptime initialization can continue in the native implementation" {
 test "Zig engine value hashing and writer APIs use the native hash" {
     const Record = struct { name: []const u8, n: u16, optional: ?f32 };
     const value: Record = .{ .name = "engine", .n = 42, .optional = 1.5 };
-    try std.testing.expectEqual(ref.hashValue(value), hashValue(value));
+    try std.testing.expectEqual(@as(u64, 0x79B78EB3BFD62A5F), hashValue(value));
     var stream: Stream(Xx64) = .init(.init());
     try stream.writer().print("{s}:{d}", .{ "engine", @as(u32, 42) });
-    try std.testing.expectEqual(ref.hashBytes("engine:42"), stream.final());
+    try std.testing.expectEqual(comptime hashBytes("engine:42"), stream.final());
     const compiled = comptime combine.unordered(&.{ 1, 2, 3 });
     try std.testing.expectEqual(compiled, combine.unordered(&.{ 3, 2, 1 }));
 }

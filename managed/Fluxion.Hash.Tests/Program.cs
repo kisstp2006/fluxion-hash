@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 using Fluxion.Hash;
 using H = Fluxion.Hash.Hash;
+using Fluxion.Hash.Tests;
 
 static void Equal<T>(T expected, T actual) where T : IEquatable<T>
 {
@@ -66,3 +67,62 @@ set.Reset(); Equal(H.CombineUnordered([]), set.GetCurrentHash());
 try { _ = new Hasher((Algorithm)99); throw new Exception("Invalid algorithm accepted"); }
 catch (ArgumentOutOfRangeException) { }
 Console.WriteLine("C# API: passed (native library loaded, ABI checked, streaming and frozen digests verified)");
+
+Fixture.Check(0, new Record("engine", 42, 1.5f));
+Fixture.Check(1, ((sbyte)-5, (ushort)0x1234, long.MinValue, BitConverter.UInt32BitsToSingle(0x80000000), true));
+Fixture.Check(2, new[] { "ab", "c" });
+Fixture.Check(3, new[] { "a", "bc" });
+Fixture.Check<ushort?>(4, null);
+Fixture.Check<ushort?>(5, 42);
+Fixture.Check(6, new FixedArray<ushort>(new ushort[] { 1, 2, 65535 }));
+Fixture.Check(7, new ushort[] { 1, 2, 65535 });
+Fixture.Check(8, new Tagged(1, "hello"));
+Fixture.Check(9, new IntegerBits(5 | (127 << 3) | (3 << 10), 13));
+Fixture.Check(10, (Int128)(-1234567890123456789L));
+Fixture.Check(11, ((UInt128)0xFFEEDDCCBBAA9988UL << 64) | 0x7766554433221100UL);
+Fixture.Check(12, new FixedArray<short?>(new short?[] { -2, null, 3 }));
+Fixture.Check(13, new IntegerBits(-1, 7));
+Fixture.Check(14, BitConverter.UInt64BitsToDouble(0x7FF8000000000123));
+Fixture.Check(15, (nint)0x1234);
+Equal(H.Value<ushort?>(null), H.Value(Optional<string>.None));
+Equal(H.Value((true, "hello")), H.Value(new Optional<string>("hello")));
+Equal(H.Value((true, (ushort?)null)), H.Value(new Optional<ushort?>(null)));
+
+var ordered = new Combiner(); ordered.AddAll([1, 2, 3]);
+Equal(H.Combine([1, 2, 3]), ordered.GetCurrentHash());
+ordered.Reset(); Equal(H.EmptyCombination, ordered.GetCurrentHash());
+var customCrc = new Hasher(0xA833982Bu);
+customCrc.Append("1234"u8); uint partialCrc = (uint)customCrc.GetCurrentHash();
+customCrc.Reset(partialCrc); customCrc.Append("56789"u8);
+Equal((ulong)H.Crc("123456789"u8, 0xA833982B), customCrc.GetCurrentHash());
+customCrc.Reset(); Equal(0ul, customCrc.GetCurrentHash());
+var rollback = new Hasher(); rollback.Append("prefix"u8);
+ulong prefixHash = rollback.GetCurrentHash();
+var cycle = new Cycle(); cycle.Next = cycle;
+try { rollback.AppendValue(cycle); throw new Exception("Cycle accepted"); }
+catch (ArgumentException) { }
+Equal(prefixHash, rollback.GetCurrentHash());
+try { rollback.AppendValue(1.5m); throw new Exception("Unsupported decimal accepted"); }
+catch (NotSupportedException) { }
+Equal(prefixHash, rollback.GetCurrentHash());
+rollback.Append("suffix"u8); Equal(H.Xx64("prefixsuffix"u8), rollback.GetCurrentHash());
+var slice = new Hasher(); slice.AppendSlice<ushort>([1, 2, 65535]);
+Equal(Fixture.Expected(7, 0), slice.GetCurrentHash());
+// Explicit 32-bit lengths remain available to readers of 32-bit files.
+Equal(H.Xx64([3, 0, 0, 0, (byte)'a', (byte)'b', (byte)'c']), H.Value("abc", options: new ValueOptions(32)));
+using (var sink = new HashStream())
+{
+    sink.Write("fluxion"u8); sink.WriteByte((byte)' ');
+    using (var text = new StreamWriter(sink, new System.Text.UTF8Encoding(false), 1024, leaveOpen: true)) text.Write(42);
+    Equal(H.Xx64("fluxion 42"u8), sink.GetCurrentHash());
+    await sink.WriteAsync(" more"u8.ToArray());
+    Equal(H.Xx64("fluxion 42 more"u8), sink.GetCurrentHash());
+    ulong beforeCancellation = sink.GetCurrentHash();
+    try { await sink.WriteAsync(new byte[] { 1 }, new CancellationToken(true)); throw new Exception("Cancellation ignored"); }
+    catch (OperationCanceledException) { }
+    Equal(beforeCancellation, sink.GetCurrentHash());
+}
+var disposed = new HashStream(); disposed.Dispose();
+try { disposed.WriteByte(1); throw new Exception("Disposed stream accepted bytes"); }
+catch (ObjectDisposedException) { }
+Console.WriteLine("C# values and streams: passed (48 original Zig value vectors, rollback, custom CRC, async writes)");
