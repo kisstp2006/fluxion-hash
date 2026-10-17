@@ -52,3 +52,8 @@ vgcore.*
 ._*
 Thumbs.db
 desktop.ini
+
+# Managed build artifacts.
+**/bin/
+**/obj/
+__pycache__/

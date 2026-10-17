@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PackageId>Fluxion.Hash</PackageId>
+    <Version>0.1.0</Version>
+    <Description>C# API for the Fluxion Hash C implementation, built with Zig.</Description>
+    <FluxionHashNativeDir Condition="'$(FluxionHashNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../zig-out/bin</FluxionHashNativeDir>
+    <FluxionHashNativeDir Condition="'$(FluxionHashNativeDir)' == ''">$(MSBuildThisFileDirectory)../../zig-out/lib</FluxionHashNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(FluxionHashNativeDir)/*fluxion_hash.so;$(FluxionHashNativeDir)/*fluxion_hash.dylib;$(FluxionHashNativeDir)/*fluxion_hash.dll"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

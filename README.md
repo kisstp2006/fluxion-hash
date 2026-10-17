@@ -1,5 +1,10 @@
 # Fluxion Hash
 
+The `port/cpp-csharp` branch adds a C11 implementation, C++20 facade, C#
+bindings and a compatible Zig adapter, all with Zig-driven native builds.
+See [native port usage](docs/NATIVE_PORT.md) and the workspace
+[migration decisions](docs/PORTING.md).
+
 Bytes, values and other hashes, turned into one number. For Zig 0.16.
 
 | Module | What it is |
