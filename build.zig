@@ -12,9 +12,11 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("native/zig/root.zig"),
         .target = target,
         .optimize = optimize,
-        .link_libc = true,
+        .link_libc = target.result.os.tag != .freestanding,
     });
     mod.addIncludePath(b.path("include"));
+    // What the C takes from the C library where there is none: wasm32-freestanding.
+    if (target.result.os.tag == .freestanding) mod.addIncludePath(b.path("native/freestanding"));
     mod.addCSourceFile(.{ .file = b.path("native/fluxion_hash.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     b.modules.put(b.allocator, b.dupe("fluxion_hash_native"), mod) catch @panic("out of memory");
     _ = b.option(bool, "native-hash", "Compatibility option; the C implementation is always used");
@@ -48,6 +50,24 @@ pub fn build(b: *std.Build) void {
     });
     const docs_step = b.step("docs", "Generate API documentation into zig-out/docs");
     docs_step.dependOn(&install_docs.step);
+
+    // The library as a browser build has it - wasm32-freestanding, no C
+    // library under it - built, linked and never run: see tests/wasm_check.zig.
+    const wasm = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
+    const wasm_mod = b.createModule(.{ .root_source_file = b.path("native/zig/root.zig"), .target = wasm, .optimize = .ReleaseSmall });
+    wasm_mod.addIncludePath(b.path("include"));
+    wasm_mod.addIncludePath(b.path("native/freestanding"));
+    wasm_mod.addCSourceFile(.{ .file = b.path("native/fluxion_hash.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    const wasm_check = b.addExecutable(.{ .name = "fluxion-hash-wasm-check", .root_module = b.createModule(.{
+        .root_source_file = b.path("tests/wasm_check.zig"),
+        .target = wasm,
+        .optimize = .ReleaseSmall,
+        .imports = &.{.{ .name = "fluxion_hash", .module = wasm_mod }},
+    }) });
+    wasm_check.entry = .disabled;
+    wasm_check.rdynamic = true;
+    _ = wasm_check.getEmittedBin();
+    test_step.dependOn(&wasm_check.step);
 }
 
 fn cModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, shared: bool) *std.Build.Module {
