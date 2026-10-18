@@ -107,7 +107,7 @@ catch (NotSupportedException) { }
 Equal(prefixHash, rollback.GetCurrentHash());
 rollback.Append("suffix"u8); Equal(H.Xx64("prefixsuffix"u8), rollback.GetCurrentHash());
 var slice = new Hasher(); slice.AppendSlice<ushort>([1, 2, 65535]);
-Equal(Fixture.Expected(7, 0), slice.GetCurrentHash());
+if (Fixture.Applies) Equal(Fixture.Expected(7, 0), slice.GetCurrentHash());
 // Explicit 32-bit lengths remain available to readers of 32-bit files.
 Equal(H.Xx64([3, 0, 0, 0, (byte)'a', (byte)'b', (byte)'c']), H.Value("abc", options: new ValueOptions(32)));
 using (var sink = new HashStream())
@@ -125,4 +125,6 @@ using (var sink = new HashStream())
 var disposed = new HashStream(); disposed.Dispose();
 try { disposed.WriteByte(1); throw new Exception("Disposed stream accepted bytes"); }
 catch (ObjectDisposedException) { }
-Console.WriteLine("C# values and streams: passed (48 original Zig value vectors, rollback, custom CRC, async writes)");
+Console.WriteLine(Fixture.Applies
+    ? "C# values and streams: passed (48 original Zig value vectors, rollback, custom CRC, async writes)"
+    : $"C# values and streams: passed (rollback, custom CRC, async writes; the original Zig value vectors are 64-bit and this process is {IntPtr.Size * 8}-bit)");

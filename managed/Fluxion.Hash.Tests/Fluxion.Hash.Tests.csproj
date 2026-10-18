@@ -8,6 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Fluxion.Hash/Fluxion.Hash.csproj" />
-    <None Include="../../tests/fixtures/legacy_values.bin" Link="legacy_values.bin" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../tests/fixtures/legacy_values.bin" LogicalName="legacy_values.bin" />
   </ItemGroup>
 </Project>

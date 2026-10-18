@@ -4,7 +4,15 @@ namespace Fluxion.Hash.Tests;
 
 internal static class Fixture
 {
-    private static readonly byte[] Bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "legacy_values.bin"));
+    private static readonly byte[] Bytes = Load();
+    // Embedded rather than read from beside the program: a browser build has no file beside it.
+    private static byte[] Load()
+    {
+        using var stream = typeof(Fixture).Assembly.GetManifestResourceStream("legacy_values.bin")!;
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
     internal static readonly ulong[] Seeds = [0, 42, ulong.MaxValue];
     internal static ulong Expected(int index, int seed)
     {
@@ -12,8 +20,14 @@ internal static class Fixture
             throw new Exception("Legacy value fixture pointer width does not match this process.");
         return BinaryPrimitives.ReadUInt64LittleEndian(Bytes.AsSpan(8 + (index * 3 + seed) * 20 + 12));
     }
+    // The vectors were recorded by a 64-bit process, and a value's hash
+    // takes in the width of its pointers and lengths: a 32-bit process - a
+    // browser's - hashes the same value differently, as the Zig parity test
+    // says when it skips them.
+    internal static bool Applies => BinaryPrimitives.ReadUInt32LittleEndian(Bytes.AsSpan(4)) == IntPtr.Size;
     internal static void Check<T>(int index, T value)
     {
+        if (!Applies) return;
         for (int seed = 0; seed < Seeds.Length; ++seed)
         {
             ulong actual = Hash.ValueSeed(Seeds[seed], value);
