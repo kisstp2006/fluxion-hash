@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CC0-1.0
 const std = @import("std");
+const fx_meta = @import("fx_meta.zig");
 pub const Follow = enum { address, contents };
 pub const ValueOptions = struct { follow: Follow = .contents };
 
@@ -14,15 +15,15 @@ pub fn updateValue(hasher: anytype, value: anytype, comptime options: ValueOptio
         .comptime_float => updateValue(hasher, @as(f64, value), options),
         .int => |info| {
             if (info.bits == 0) return;
-            const U = std.meta.Int(.unsigned, info.bits);
+            const U = @Int(.unsigned, info.bits);
             const bytes = (info.bits + 7) / 8;
-            const Wide = std.meta.Int(.unsigned, bytes * 8);
+            const Wide = @Int(.unsigned, bytes * 8);
             var buffer: [bytes]u8 = undefined;
             std.mem.writeInt(Wide, &buffer, @as(U, @bitCast(value)), .little);
             hasher.update(&buffer);
         },
-        .float => |info| updateValue(hasher, @as(std.meta.Int(.unsigned, info.bits), @bitCast(value)), options),
-        .@"enum" => updateValue(hasher, @intFromEnum(value), options),
+        .float => |info| updateValue(hasher, @as(@Int(.unsigned, info.bits), @bitCast(value)), options),
+        .@"enum" => updateValue(hasher, @backingInt(value), options),
         .error_set => updateValue(hasher, @intFromError(value), options),
         .error_union => if (value) |v| {
             updateValue(hasher, true, options);
@@ -40,7 +41,7 @@ pub fn updateValue(hasher: anytype, value: anytype, comptime options: ValueOptio
             inline for (0..info.len) |i| updateValue(hasher, value[i], options);
         },
         .@"struct" => |info| {
-            if (info.backing_integer) |B| updateValue(hasher, @as(B, @bitCast(value)), options) else inline for (info.fields) |field| updateValue(hasher, @field(value, field.name), options);
+            if (info.backing_integer) |B| updateValue(hasher, @as(B, @bitCast(value)), options) else inline for (fx_meta.structFields(info)) |field| updateValue(hasher, @field(value, field.name), options);
         },
         .@"union" => |info| {
             const Tag = info.tag_type orelse @compileError("hashing an untagged union requires choosing its active value");

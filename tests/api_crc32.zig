@@ -125,6 +125,6 @@ test "the polynomial is the whole difference" {
 
     // A polynomial that is not in the enum is spelled out instead; this one
     // happens to be the IEEE polynomial written by hand.
-    const Custom = Crc32(@enumFromInt(0xEDB88320));
+    const Custom = Crc32(@fromBackingInt(0xEDB88320));
     try testing.expectEqual(Ieee.hash(text), Custom.hash(text));
 }

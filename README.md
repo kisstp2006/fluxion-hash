@@ -1,6 +1,6 @@
 # Fluxion Hash
 
-Bytes, values and other hashes, turned into one number. For Zig 0.16.
+Bytes, values and other hashes, turned into one number. For Zig 0.17.
 
 | Module | What it is |
 | --- | --- |
@@ -235,7 +235,7 @@ random input split at random points.
 
 ## Requirements
 
-Zig 0.16.0.
+Zig 0.17.0.
 
 ## License
 

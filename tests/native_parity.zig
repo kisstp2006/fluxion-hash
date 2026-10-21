@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: CC0-1.0
 const std = @import("std");
 const z = @import("fluxion_hash");
-const c = @cImport({
-    @cInclude("fluxion_hash.h");
-});
+const c = @import("c");
 const fixtures = @embedFile("fixtures/legacy_hashes.bin");
 const value_fixtures = @embedFile("fixtures/legacy_values.bin");
 const seeds = [_]u64{ 0, 42, std.math.maxInt(u64) };
 const types = .{ z.Fnv1a32, z.Fnv1a64, z.Murmur3, z.Xx64 };
-const crc_types = .{ z.Crc32, z.Crc32c, z.crc32.Crc32(.koopman), z.crc32.Crc32(@enumFromInt(0xA833982B)) };
+const crc_types = .{ z.Crc32, z.Crc32c, z.crc32.Crc32(.koopman), z.crc32.Crc32(@fromBackingInt(0xA833982B)) };
 fn data() [1025]u8 {
     var result: [1025]u8 = undefined;
     for (&result, 0..) |*b, i| b.* = @truncate(i * 37 + (i >> 3) + 19);
@@ -108,15 +106,15 @@ test "native-backed Zig generic values preserve every frozen original value enco
 
 test "custom CRC compiler combination agrees with native for large lengths" {
     @setEvalBranchQuota(1_000_000);
-    inline for (.{ z.crc32.Polynomial.ieee, z.crc32.Polynomial.castagnoli, z.crc32.Polynomial.koopman, @as(z.crc32.Polynomial, @enumFromInt(0xA833982B)) }) |polynomial| {
+    inline for (.{ z.crc32.Polynomial.ieee, z.crc32.Polynomial.castagnoli, z.crc32.Polynomial.koopman, @as(z.crc32.Polynomial, @fromBackingInt(0xA833982B)) }) |polynomial| {
         const T = z.crc32.Crc32(polynomial);
         inline for (.{ 0, 1, 31, 256, 0xFFFF_FFFF }) |length| {
             const compile_time = comptime T.combine(0x12345678, 0x87654321, length);
-            try std.testing.expectEqual(compile_time, c.fx_hash_crc_combine(0x12345678, 0x87654321, length, @intFromEnum(polynomial)));
+            try std.testing.expectEqual(compile_time, c.fx_hash_crc_combine(0x12345678, 0x87654321, length, @backingInt(polynomial)));
         }
         if (@sizeOf(usize) == 8) {
             const compile_time = comptime T.combine(0x12345678, 0x87654321, 0x1_0000_0001);
-            try std.testing.expectEqual(compile_time, c.fx_hash_crc_combine(0x12345678, 0x87654321, 0x1_0000_0001, @intFromEnum(polynomial)));
+            try std.testing.expectEqual(compile_time, c.fx_hash_crc_combine(0x12345678, 0x87654321, 0x1_0000_0001, @backingInt(polynomial)));
         }
     }
 }

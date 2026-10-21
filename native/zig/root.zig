@@ -4,9 +4,7 @@
 const std = @import("std");
 const ct = @import("comptime.zig");
 const value_api = @import("values.zig");
-const c = @cImport({
-    @cInclude("fluxion_hash.h");
-});
+const c = @import("c");
 
 fn Hasher(comptime D: type, comptime algorithm: c.fx_hash_algorithm) type {
     return struct {
@@ -74,7 +72,7 @@ pub const crc32 = struct {
             pub fn initFrom(digest: u32) Self {
                 var s = std.mem.zeroes(c.fx_hash_state);
                 s.algorithm = 8;
-                s.seed = @intFromEnum(polynomial);
+                s.seed = @backingInt(polynomial);
                 s.lanes[0] = ~digest;
                 return .{ .state = s };
             }
@@ -92,8 +90,8 @@ pub const crc32 = struct {
                 return s.final();
             }
             pub fn combine(a: u32, b: u32, length: usize) u32 {
-                if (@inComptime()) return ct.crcCombine(a, b, length, @intFromEnum(polynomial));
-                return c.fx_hash_crc_combine(a, b, length, @intFromEnum(polynomial));
+                if (@inComptime()) return ct.crcCombine(a, b, length, @backingInt(polynomial));
+                return c.fx_hash_crc_combine(a, b, length, @backingInt(polynomial));
             }
         };
     }
