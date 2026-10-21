@@ -59,7 +59,7 @@ pub fn build(b: *std.Build) void {
     wasm_mod.addIncludePath(b.path("include"));
     wasm_mod.addIncludePath(b.path("native/freestanding"));
     wasm_mod.addCSourceFile(.{ .file = b.path("native/fluxion_hash.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    wasm_mod.addImport("c", cApi(b, wasm, .ReleaseSmall));
+    wasm_mod.addImport("c", cApi(b, wasm, .small));
     const wasm_check =b.addExecutable(.{ .name = "fluxion-hash-wasm-check", .root_module = b.createModule(.{
         .root_source_file = b.path("tests/wasm_check.zig"),
         .target = wasm,
