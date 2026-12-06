@@ -9,14 +9,14 @@
 static void xx_blocks(fx_hash_state *s, const uint8_t *p, size_t blocks) {
     uint64_t v1 = s->lanes[0], v2 = s->lanes[1], v3 = s->lanes[2], v4 = s->lanes[3];
     for (; blocks; --blocks, p += 32) {
-        v1 = fxh_xx_round(v1, fxh_read64(p)); v2 = fxh_xx_round(v2, fxh_read64(p + 8));
-        v3 = fxh_xx_round(v3, fxh_read64(p + 16)); v4 = fxh_xx_round(v4, fxh_read64(p + 24));
+        v1 = fx_hash_xx_round(v1, fx_hash_read64(p)); v2 = fx_hash_xx_round(v2, fx_hash_read64(p + 8));
+        v3 = fx_hash_xx_round(v3, fx_hash_read64(p + 16)); v4 = fx_hash_xx_round(v4, fx_hash_read64(p + 24));
     }
     s->lanes[0] = v1; s->lanes[1] = v2; s->lanes[2] = v3; s->lanes[3] = v4;
 }
 static void murmur_blocks(fx_hash_state *s, const uint8_t *p, size_t blocks) {
     uint32_t h = (uint32_t)s->lanes[0];
-    for (; blocks; --blocks, p += 4) h = fxh_murmur_block(h, fxh_read32(p));
+    for (; blocks; --blocks, p += 4) h = fx_hash_murmur_block(h, fx_hash_read32(p));
     s->lanes[0] = h;
 }
 
@@ -42,7 +42,7 @@ static const uint32_t *crc_powers(uint32_t polynomial) {
 static uint32_t crc_slice8(uint32_t h, const uint8_t *p, size_t n, const uint32_t (*t)[256]) {
     for (; n && ((uintptr_t)p & 7u); --n) h = t[0][(h ^ *p++) & 255u] ^ (h >> 8);
     for (; n >= 8; n -= 8, p += 8) {
-        const uint32_t lo = fxh_read32(p) ^ h, hi = fxh_read32(p + 4);
+        const uint32_t lo = fx_hash_read32(p) ^ h, hi = fx_hash_read32(p + 4);
         h = t[7][lo & 255u] ^ t[6][(lo >> 8) & 255u] ^ t[5][(lo >> 16) & 255u] ^ t[4][lo >> 24] ^
             t[3][hi & 255u] ^ t[2][(hi >> 8) & 255u] ^ t[1][(hi >> 16) & 255u] ^ t[0][hi >> 24];
     }
@@ -144,8 +144,8 @@ int fx_hash_init_seed(fx_hash_state *s, fx_hash_algorithm algorithm, uint64_t se
     case FX_HASH_FNV1A32: case FX_HASH_MURMUR3: s->lanes[0] = (uint32_t)seed; break;
     case FX_HASH_FNV1A64: s->lanes[0] = seed; break;
     case FX_HASH_XX64:
-        s->lanes[0] = seed + FXH_P1 + FXH_P2; s->lanes[1] = seed + FXH_P2;
-        s->lanes[2] = seed; s->lanes[3] = seed - FXH_P1;
+        s->lanes[0] = seed + FX_HASH_P1 + FX_HASH_P2; s->lanes[1] = seed + FX_HASH_P2;
+        s->lanes[2] = seed; s->lanes[3] = seed - FX_HASH_P1;
         break;
     case FX_HASH_CRC32: case FX_HASH_CRC32C: case FX_HASH_CRC32_KOOPMAN:
         s->lanes[0] = (uint32_t)~(uint32_t)seed;
@@ -168,8 +168,8 @@ void fx_hash_update(fx_hash_state *s, const void *bytes, size_t length) {
     if (length == 0) return; /* Also permits NULL without pointer arithmetic. */
     s->total += length;
     switch (s->algorithm) {
-    case FX_HASH_FNV1A32: s->lanes[0] = fxh_fnv1a32((uint32_t)s->lanes[0], p, length); return;
-    case FX_HASH_FNV1A64: s->lanes[0] = fxh_fnv1a64(s->lanes[0], p, length); return;
+    case FX_HASH_FNV1A32: s->lanes[0] = fx_hash_fnv1a32_impl((uint32_t)s->lanes[0], p, length); return;
+    case FX_HASH_FNV1A64: s->lanes[0] = fx_hash_fnv1a64_impl(s->lanes[0], p, length); return;
     case FX_HASH_MURMUR3: case FX_HASH_XX64: {
         const uint32_t block = s->algorithm == FX_HASH_MURMUR3 ? 4 : 32;
         if (s->buffered) {
@@ -202,12 +202,12 @@ uint64_t fx_hash_final(const fx_hash_state *s) {
     case FX_HASH_MURMUR3: {
         uint32_t h = (uint32_t)s->lanes[0], tail = 0;
         for (uint32_t i = 0; i < s->buffered; ++i) tail |= (uint32_t)s->buffer[i] << (8 * i);
-        if (s->buffered) h ^= fxh_murmur_word(tail);
-        return fxh_mix32(h ^ (uint32_t)s->total);
+        if (s->buffered) h ^= fx_hash_murmur_word(tail);
+        return fx_hash_mix32(h ^ (uint32_t)s->total);
     }
     case FX_HASH_XX64: {
-        const uint64_t h = s->total >= 32 ? fxh_xx_lanes(s->lanes[0], s->lanes[1], s->lanes[2], s->lanes[3]) : s->seed + FXH_P5;
-        return fxh_xx_finish(h + s->total, s->buffer, s->buffered);
+        const uint64_t h = s->total >= 32 ? fx_hash_xx_lanes(s->lanes[0], s->lanes[1], s->lanes[2], s->lanes[3]) : s->seed + FX_HASH_P5;
+        return fx_hash_xx_finish(h + s->total, s->buffer, s->buffered);
     }
     case FX_HASH_CRC32: case FX_HASH_CRC32C: case FX_HASH_CRC32_KOOPMAN: case CUSTOM_CRC:
         return (uint32_t)~(uint32_t)s->lanes[0];
@@ -257,13 +257,13 @@ uint32_t fx_hash_crc_combine(uint32_t first, uint32_t second, uint64_t n, uint32
 
 uint64_t fx_hash_combine_all(const uint64_t *values, size_t count) {
     uint64_t state = FX_HASH_COMBINE_EMPTY;
-    for (size_t i = 0; i < count; ++i) state = fxh_combine_step(state, values[i]);
+    for (size_t i = 0; i < count; ++i) state = fx_hash_combine_step_impl(state, values[i]);
     return state;
 }
 uint64_t fx_hash_combine_unordered(const uint64_t *values, size_t count) {
     uint64_t total = 0;
-    for (size_t i = 0; i < count; ++i) total += fxh_mix64(values[i]);
-    return fxh_mix64(FX_HASH_COMBINE_EMPTY ^ total ^ (uint64_t)count * FX_HASH_COMBINE_EMPTY);
+    for (size_t i = 0; i < count; ++i) total += fx_hash_mix64(values[i]);
+    return fx_hash_mix64(FX_HASH_COMBINE_EMPTY ^ total ^ (uint64_t)count * FX_HASH_COMBINE_EMPTY);
 }
 
 static int valid_state(const fx_hash_state *s) {
