@@ -128,3 +128,40 @@ test "the polynomial is the whole difference" {
     const Custom = Crc32(@fromBackingInt(0xEDB88320));
     try testing.expectEqual(Ieee.hash(text), Custom.hash(text));
 }
+
+test "long input takes the fast path to the same register" {
+    // At and past the length where whole blocks are folded, at every
+    // alignment, against the register fed one byte at a time.
+    var bytes: [4096 + 64]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(0xc4c3_2f01);
+    prng.random().bytes(&bytes);
+    const lengths = [_]usize{ 0, 1, 15, 16, 63, 64, 127, 128, 129, 191, 192, 255, 256, 1000, 4095, 4096 };
+    for (0..9) |offset| for (lengths) |n| {
+        const input = bytes[offset..][0..n];
+        inline for (.{ Ieee, Castagnoli, Crc32(.koopman) }) |T| {
+            var slow: T = .init();
+            for (input) |byte| slow.update(&.{byte});
+            try testing.expectEqual(slow.final(), T.hash(input));
+            var halves: T = .init();
+            halves.update(input[0 .. n / 2]);
+            halves.update(input[n / 2 ..]);
+            try testing.expectEqual(slow.final(), halves.final());
+        }
+    };
+}
+
+test "combine joins checksums of any split" {
+    var bytes: [3000]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(0xc0b1_7e00);
+    const random = prng.random();
+    random.bytes(&bytes);
+    const Custom = Crc32(@fromBackingInt(@intCast(0x12345678)));
+    for (0..200) |_| {
+        const n = random.uintAtMost(usize, bytes.len);
+        const cut = random.uintAtMost(usize, n);
+        inline for (.{ Ieee, Castagnoli, Crc32(.koopman), Custom }) |T| {
+            const joined = T.combine(T.hash(bytes[0..cut]), T.hash(bytes[cut..n]), n - cut);
+            try testing.expectEqual(T.hash(bytes[0..n]), joined);
+        }
+    }
+}

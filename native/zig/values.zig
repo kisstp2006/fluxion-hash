@@ -6,13 +6,47 @@ pub const ValueOptions = struct { follow: Follow = .contents };
 
 // Zig's type traversal is adapter code. Every runtime byte goes to C through
 // hasher.update; the encoding remains independent of struct padding and endian.
+// The bytes of one value are gathered here first and handed over in pieces of
+// up to `gather_size` bytes: every algorithm hashes a byte stream, so where the
+// pieces are cut changes nothing, and a struct costs one call instead of one
+// per field.
 pub fn updateValue(hasher: anytype, value: anytype, comptime options: ValueOptions) void {
+    var gathered: Gather(@TypeOf(hasher)) = .{ .hasher = hasher };
+    walk(&gathered, value, options);
+    gathered.flush();
+}
+
+const gather_size = 256;
+
+fn Gather(comptime Hasher: type) type {
+    return struct {
+        hasher: Hasher,
+        len: usize = 0,
+        buffer: [gather_size]u8 = undefined,
+
+        fn update(self: *@This(), bytes: []const u8) void {
+            if (bytes.len > gather_size - self.len) {
+                self.flush();
+                if (bytes.len >= gather_size) return self.hasher.update(bytes);
+            }
+            @memcpy(self.buffer[self.len..][0..bytes.len], bytes);
+            self.len += bytes.len;
+        }
+        fn flush(self: *@This()) void {
+            if (self.len == 0) return;
+            self.hasher.update(self.buffer[0..self.len]);
+            self.len = 0;
+        }
+    };
+}
+
+fn walk(hasher: anytype, value: anytype, comptime options: ValueOptions) void {
     const T = @TypeOf(value);
     switch (@typeInfo(T)) {
         .void, .null, .undefined => {},
-        .bool => updateValue(hasher, @intFromBool(value), options),
-        .comptime_int => updateValue(hasher, @as(i128, value), options),
-        .comptime_float => updateValue(hasher, @as(f64, value), options),
+        .bool => walk(hasher, @intFromBool(value), options),
+        .comptime_int => walk(hasher, @as(i128, value), options),
+        .comptime_float => walk(hasher, @as(f64, value), options),
         .int => |info| {
             if (info.bits == 0) return;
             const U = @Int(.unsigned, info.bits);
@@ -22,44 +56,44 @@ pub fn updateValue(hasher: anytype, value: anytype, comptime options: ValueOptio
             std.mem.writeInt(Wide, &buffer, @as(U, @bitCast(value)), .little);
             hasher.update(&buffer);
         },
-        .float => |info| updateValue(hasher, @as(@Int(.unsigned, info.bits), @bitCast(value)), options),
-        .@"enum" => updateValue(hasher, @backingInt(value), options),
-        .error_set => updateValue(hasher, @intFromError(value), options),
+        .float => |info| walk(hasher, @as(@Int(.unsigned, info.bits), @bitCast(value)), options),
+        .@"enum" => walk(hasher, @backingInt(value), options),
+        .error_set => walk(hasher, @intFromError(value), options),
         .error_union => if (value) |v| {
-            updateValue(hasher, true, options);
-            updateValue(hasher, v, options);
+            walk(hasher, true, options);
+            walk(hasher, v, options);
         } else |err| {
-            updateValue(hasher, false, options);
-            updateValue(hasher, err, options);
+            walk(hasher, false, options);
+            walk(hasher, err, options);
         },
         .optional => if (value) |v| {
-            updateValue(hasher, true, options);
-            updateValue(hasher, v, options);
-        } else updateValue(hasher, false, options),
-        .array => for (value) |v| updateValue(hasher, v, options),
+            walk(hasher, true, options);
+            walk(hasher, v, options);
+        } else walk(hasher, false, options),
+        .array => for (value) |v| walk(hasher, v, options),
         .vector => |info| {
-            inline for (0..info.len) |i| updateValue(hasher, value[i], options);
+            inline for (0..info.len) |i| walk(hasher, value[i], options);
         },
         .@"struct" => |info| {
-            if (info.backing_integer) |B| updateValue(hasher, @as(B, @bitCast(value)), options) else inline for (fx_meta.structFields(info)) |field| updateValue(hasher, @field(value, field.name), options);
+            if (info.backing_integer) |B| walk(hasher, @as(B, @bitCast(value)), options) else inline for (fx_meta.structFields(info)) |field| walk(hasher, @field(value, field.name), options);
         },
         .@"union" => |info| {
             const Tag = info.tag_type orelse @compileError("hashing an untagged union requires choosing its active value");
-            updateValue(hasher, @as(Tag, value), options);
+            walk(hasher, @as(Tag, value), options);
             switch (value) {
-                inline else => |v| updateValue(hasher, v, options),
+                inline else => |v| walk(hasher, v, options),
             }
         },
         .pointer => |info| switch (info.size) {
-            .one => if (options.follow == .address) updateValue(hasher, @intFromPtr(value), options) else updateValue(hasher, value.*, options),
+            .one => if (options.follow == .address) walk(hasher, @intFromPtr(value), options) else walk(hasher, value.*, options),
             .slice => {
-                if (options.follow == .address) updateValue(hasher, @intFromPtr(value.ptr), options);
-                updateValue(hasher, value.len, options);
+                if (options.follow == .address) walk(hasher, @intFromPtr(value.ptr), options);
+                walk(hasher, value.len, options);
                 if (options.follow == .contents) {
-                    if (info.child == u8) hasher.update(value) else for (value) |v| updateValue(hasher, v, options);
+                    if (info.child == u8) hasher.update(value) else for (value) |v| walk(hasher, v, options);
                 }
             },
-            .many, .c => if (options.follow == .address) updateValue(hasher, @intFromPtr(value), options) else @compileError("slice a many-item pointer before hashing its contents"),
+            .many, .c => if (options.follow == .address) walk(hasher, @intFromPtr(value), options) else @compileError("slice a many-item pointer before hashing its contents"),
         },
         else => @compileError("unsupported hash value type " ++ @typeName(T)),
     }

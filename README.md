@@ -140,6 +140,11 @@ hashing.Crc32c.hash("fluxion");           // Castagnoli: iSCSI, ext4
 hashing.crc32.Crc32(.koopman).hash(text); // or any reflected polynomial
 ```
 
+The three named polynomials run from tables eight bytes at a time, and on x86
+processors with carry-less multiplication (`PCLMULQDQ`, checked at run time)
+fold 64 bytes at a time (several gigabytes a second); any other polynomial
+goes bit by bit.
+
 A running checksum can be put down and picked up again, so a file need not be
 finished in one sitting:
 
@@ -159,9 +164,9 @@ const whole = hashing.Crc32.combine(crc_a, crc_b, b.len);
 That is what makes appending to an archive cheap, and what lets four threads
 checksum four chunks and agree on the answer afterwards. The work is
 proportional to the number of bits in the length, not to the length: pushing a
-checksum through a run of zero bytes is a linear map, the map for twice as many
-zeros is that map applied twice, and repeated squaring reaches any length in
-about 32 steps.
+checksum through a run of zero bytes is multiplication by a power of `x`
+modulo the polynomial, and with the powers `x^(2^k)` kept in a table, any length
+costs one multiplication per set bit.
 
 ### combine
 
@@ -226,6 +231,7 @@ the numbers as it goes.
 zig build test        # run the test suite
 zig build example     # build and run the demo tour
 zig build docs        # generate API docs into zig-out/docs
+zig build bench       # time every hasher (-- --out hash.json writes fluxion-bench-v1)
 ```
 
 The digests are checked against the published vectors for each algorithm —

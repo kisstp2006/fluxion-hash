@@ -34,17 +34,58 @@ fn Hasher(comptime D: type, comptime algorithm: c.fx_hash_algorithm) type {
             return @truncate(c.fx_hash_final(&self.state));
         }
         pub fn hash(bytes: []const u8) Digest {
-            var s: Self = .init();
-            s.update(bytes);
-            return s.final();
+            if (@inComptime()) {
+                var s: Self = .init();
+                s.update(bytes);
+                return s.final();
+            }
+            return switch (algorithm) {
+                c.FX_HASH_FNV1A32 => one_shot.fx_hash_fnv1a32(bytes.ptr, bytes.len),
+                c.FX_HASH_FNV1A64 => one_shot.fx_hash_fnv1a64(bytes.ptr, bytes.len),
+                c.FX_HASH_MURMUR3 => one_shot.fx_hash_murmur3(bytes.ptr, bytes.len, 0),
+                c.FX_HASH_XX64 => one_shot.fx_hash_xx64(bytes.ptr, bytes.len, 0),
+                else => comptime unreachable,
+            };
         }
         pub fn hashSeed(seed: Digest, bytes: []const u8) Digest {
-            var s: Self = .initSeed(seed);
-            s.update(bytes);
-            return s.final();
+            if (@inComptime()) {
+                var s: Self = .initSeed(seed);
+                s.update(bytes);
+                return s.final();
+            }
+            return switch (algorithm) {
+                c.FX_HASH_FNV1A32 => one_shot.fx_hash_fnv1a32_seed(bytes.ptr, bytes.len, seed),
+                c.FX_HASH_FNV1A64 => one_shot.fx_hash_fnv1a64_seed(bytes.ptr, bytes.len, seed),
+                c.FX_HASH_MURMUR3 => one_shot.fx_hash_murmur3(bytes.ptr, bytes.len, seed),
+                c.FX_HASH_XX64 => one_shot.fx_hash_xx64(bytes.ptr, bytes.len, seed),
+                else => comptime unreachable,
+            };
         }
     };
 }
+
+/// The stateless one-shot hashes. The header defines them inline, and an
+/// optimised build calls that translated copy of xxHash64 and FNV-1a, which
+/// inlines into the caller (a short key saves the call). A debug build would
+/// run that copy unoptimised, so it calls the C library's exported copy, which
+/// is built optimised whatever the mode; so does MurmurHash3 in every mode,
+/// whose translated loop runs slower than the C on long input.
+const one_shot = if (@import("builtin").mode == .debug) exported else struct {
+    const fx_hash_fnv1a32 = c.fx_hash_fnv1a32;
+    const fx_hash_fnv1a64 = c.fx_hash_fnv1a64;
+    const fx_hash_fnv1a32_seed = c.fx_hash_fnv1a32_seed;
+    const fx_hash_fnv1a64_seed = c.fx_hash_fnv1a64_seed;
+    const fx_hash_murmur3 = exported.fx_hash_murmur3;
+    const fx_hash_xx64 = c.fx_hash_xx64;
+};
+const exported = struct {
+    extern fn fx_hash_fnv1a32(bytes: ?*const anyopaque, length: usize) u32;
+    extern fn fx_hash_fnv1a64(bytes: ?*const anyopaque, length: usize) u64;
+    extern fn fx_hash_fnv1a32_seed(bytes: ?*const anyopaque, length: usize, basis: u32) u32;
+    extern fn fx_hash_fnv1a64_seed(bytes: ?*const anyopaque, length: usize, basis: u64) u64;
+    extern fn fx_hash_murmur3(bytes: ?*const anyopaque, length: usize, seed: u32) u32;
+    extern fn fx_hash_xx64(bytes: ?*const anyopaque, length: usize, seed: u64) u64;
+};
 
 pub const hash = struct {
     pub const Fnv1a32 = Hasher(u32, c.FX_HASH_FNV1A32);
@@ -85,9 +126,12 @@ pub const crc32 = struct {
                 return ~@as(u32, @truncate(self.state.lanes[0]));
             }
             pub fn hash(bytes: []const u8) u32 {
-                var s: Self = .init();
-                s.update(bytes);
-                return s.final();
+                if (@inComptime()) {
+                    var s: Self = .init();
+                    s.update(bytes);
+                    return s.final();
+                }
+                return c.fx_hash_crc(bytes.ptr, bytes.len, @backingInt(polynomial));
             }
             pub fn combine(a: u32, b: u32, length: usize) u32 {
                 if (@inComptime()) return ct.crcCombine(a, b, length, @backingInt(polynomial));

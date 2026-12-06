@@ -17,7 +17,7 @@ pub fn build(b: *std.Build) void {
     mod.addIncludePath(b.path("include"));
     // What the C takes from the C library where there is none: wasm32-freestanding.
     if (target.result.os.tag == .freestanding) mod.addIncludePath(b.path("native/freestanding"));
-    mod.addCSourceFile(.{ .file = b.path("native/fluxion_hash.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    mod.addCSourceFile(.{ .file = b.path("native/fluxion_hash.c"), .flags = coreFlags(optimize, false) });
     mod.addImport("c", cApi(b, target, optimize));
     b.modules.put(b.allocator, b.graph.dupeString("fluxion_hash_native"), mod) catch @panic("out of memory");
     _ = b.option(bool, "native-hash", "Compatibility option; the C implementation is always used");
@@ -52,13 +52,37 @@ pub fn build(b: *std.Build) void {
     const docs_step = b.step("docs", "Generate API documentation into zig-out/docs");
     docs_step.dependOn(&install_docs.step);
 
+    // zig build bench [-- --out hash.json]: every hasher and checksum timed on
+    // bytes made from a fixed seed. Always optimised, the C core included: a
+    // debug build's timings say nothing.
+    const bench_optimize: std.lang.Optimize = if (optimize == .debug) .fast else optimize;
+    const bench_lib = b.createModule(.{
+        .root_source_file = b.path("native/zig/root.zig"),
+        .target = target,
+        .optimize = bench_optimize,
+        .link_libc = target.result.os.tag != .freestanding,
+    });
+    bench_lib.addIncludePath(b.path("include"));
+    bench_lib.addCSourceFile(.{ .file = b.path("native/fluxion_hash.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    bench_lib.addImport("c", cApi(b, target, bench_optimize));
+    const bench = b.addExecutable(.{ .name = "fluxion-hash-bench", .root_module = b.createModule(.{
+        .root_source_file = b.path("bench/bench.zig"),
+        .target = target,
+        .optimize = bench_optimize,
+        .imports = &.{.{ .name = "fluxion_hash", .module = bench_lib }},
+    }) });
+    platform.apply(b, bench, false);
+    const run_bench = b.addRunArtifact(bench);
+    run_bench.addPassthruArgs();
+    b.step("bench", "Time hashing and checksumming").dependOn(&run_bench.step);
+
     // The library as a browser build has it - wasm32-freestanding, no C
     // library under it - built, linked and never run: see tests/wasm_check.zig.
     const wasm = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const wasm_mod = b.createModule(.{ .root_source_file = b.path("native/zig/root.zig"), .target = wasm, .optimize = .small });
     wasm_mod.addIncludePath(b.path("include"));
     wasm_mod.addIncludePath(b.path("native/freestanding"));
-    wasm_mod.addCSourceFile(.{ .file = b.path("native/fluxion_hash.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    wasm_mod.addCSourceFile(.{ .file = b.path("native/fluxion_hash.c"), .flags = coreFlags(optimize, false) });
     wasm_mod.addImport("c", cApi(b, wasm, .small));
     const wasm_check =b.addExecutable(.{ .name = "fluxion-hash-wasm-check", .root_module = b.createModule(.{
         .root_source_file = b.path("tests/wasm_check.zig"),
@@ -70,6 +94,19 @@ pub fn build(b: *std.Build) void {
     wasm_check.rdynamic = true;
     _ = wasm_check.getEmittedBin();
     test_step.dependOn(&wasm_check.step);
+}
+
+/// The C core's compiler flags. A debug build still gets the core optimised:
+/// the engine runs debug builds in the editor, and the hashes at -O0 are an
+/// order of magnitude slower. Zig puts these flags after its own -O0, so -O2
+/// wins; debug info and the sanitizer stay as the mode has them.
+fn coreFlags(optimize: std.lang.Optimize, shared: bool) []const []const u8 {
+    const debug = optimize == .debug;
+    if (shared) return if (debug)
+        &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFX_HASH_SHARED", "-DFX_HASH_BUILD", "-O2" }
+    else
+        &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFX_HASH_SHARED", "-DFX_HASH_BUILD" };
+    return if (debug) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" };
 }
 
 /// The library's C API as Zig sees it: its header translated, which is what
@@ -92,10 +129,7 @@ fn cModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.O
     m.addIncludePath(b.path("include"));
     m.addCSourceFile(.{
         .file = b.path("native/fluxion_hash.c"),
-        .flags = if (shared)
-            &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFX_HASH_SHARED", "-DFX_HASH_BUILD" }
-        else
-            &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
+        .flags = coreFlags(optimize, shared),
     });
     return m;
 }

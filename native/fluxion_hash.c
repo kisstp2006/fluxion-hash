@@ -1,44 +1,130 @@
 /* SPDX-License-Identifier: CC0-1.0 */
+/* Also emits every header-inline function as an exported symbol. */
+#define FX_HASH_EXPORT_INLINE
 #include "fluxion_hash.h"
 #include <string.h>
 
-#define P1 UINT64_C(0x9E3779B185EBCA87)
-#define P2 UINT64_C(0xC2B2AE3D27D4EB4F)
-#define P3 UINT64_C(0x165667B19E3779F9)
-#define P4 UINT64_C(0x85EBCA77C2B2AE63)
-#define P5 UINT64_C(0x27D4EB2F165667C5)
 #define CUSTOM_CRC 8u
 
-static uint32_t rot32(uint32_t x, unsigned n) { return (x << n) | (x >> (32 - n)); }
-static uint64_t rot64(uint64_t x, unsigned n) { return (x << n) | (x >> (64 - n)); }
-static uint32_t read32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+static void xx_blocks(fx_hash_state *s, const uint8_t *p, size_t blocks) {
+    uint64_t v1 = s->lanes[0], v2 = s->lanes[1], v3 = s->lanes[2], v4 = s->lanes[3];
+    for (; blocks; --blocks, p += 32) {
+        v1 = fxh_xx_round(v1, fxh_read64(p)); v2 = fxh_xx_round(v2, fxh_read64(p + 8));
+        v3 = fxh_xx_round(v3, fxh_read64(p + 16)); v4 = fxh_xx_round(v4, fxh_read64(p + 24));
+    }
+    s->lanes[0] = v1; s->lanes[1] = v2; s->lanes[2] = v3; s->lanes[3] = v4;
 }
-static uint64_t read64(const uint8_t *p) { return read32(p) | ((uint64_t)read32(p + 4) << 32); }
-static uint32_t mix32(uint32_t h) {
-    h ^= h >> 16; h *= UINT32_C(0x85EBCA6B);
-    h ^= h >> 13; h *= UINT32_C(0xC2B2AE35);
-    return h ^ (h >> 16);
-}
-static uint64_t mix64(uint64_t h) {
-    h ^= h >> 33; h *= UINT64_C(0xFF51AFD7ED558CCD);
-    h ^= h >> 33; h *= UINT64_C(0xC4CEB9FE1A85EC53);
-    return h ^ (h >> 33);
-}
-static uint32_t murmur_word(uint32_t k) {
-    return rot32(k * UINT32_C(0xCC9E2D51), 15) * UINT32_C(0x1B873593);
-}
-static void murmur_block(fx_hash_state *s, const uint8_t *p) {
-    uint32_t h = (uint32_t)s->lanes[0] ^ murmur_word(read32(p));
-    s->lanes[0] = rot32(h, 13) * UINT32_C(5) + UINT32_C(0xE6546B64);
-}
-static uint64_t xx_accumulate(uint64_t acc, uint64_t input) { return rot64(acc + input * P2, 31) * P1; }
-static void xx_block(fx_hash_state *s, const uint8_t *p) {
-    for (unsigned i = 0; i < 4; ++i) s->lanes[i] = xx_accumulate(s->lanes[i], read64(p + i * 8));
+static void murmur_blocks(fx_hash_state *s, const uint8_t *p, size_t blocks) {
+    uint32_t h = (uint32_t)s->lanes[0];
+    for (; blocks; --blocks, p += 4) h = fxh_murmur_block(h, fxh_read32(p));
+    s->lanes[0] = h;
 }
 
-/* Immutable tables generated from the original reflected polynomials. */
+/* Immutable tables generated from the original reflected polynomials:
+ * slicing-by-8 tables and x^(2^k) mod p for crc_combine. */
 #include "crc_tables.inc"
+
+typedef struct crc_tables {
+    const uint32_t (*slices)[256];
+    const uint64_t *fold;
+} crc_tables;
+static int crc_builtin(uint32_t polynomial, crc_tables *out) {
+    if (polynomial == FX_HASH_CRC_IEEE) { out->slices = crc_ieee; out->fold = crc_ieee_fold; return 1; }
+    if (polynomial == FX_HASH_CRC_CASTAGNOLI) { out->slices = crc_castagnoli; out->fold = crc_castagnoli_fold; return 1; }
+    if (polynomial == FX_HASH_CRC_KOOPMAN) { out->slices = crc_koopman; out->fold = crc_koopman_fold; return 1; }
+    return 0;
+}
+static const uint32_t *crc_powers(uint32_t polynomial) {
+    return polynomial == FX_HASH_CRC_IEEE ? crc_ieee_x2n :
+        polynomial == FX_HASH_CRC_CASTAGNOLI ? crc_castagnoli_x2n :
+        polynomial == FX_HASH_CRC_KOOPMAN ? crc_koopman_x2n : NULL;
+}
+static uint32_t crc_slice8(uint32_t h, const uint8_t *p, size_t n, const uint32_t (*t)[256]) {
+    for (; n && ((uintptr_t)p & 7u); --n) h = t[0][(h ^ *p++) & 255u] ^ (h >> 8);
+    for (; n >= 8; n -= 8, p += 8) {
+        const uint32_t lo = fxh_read32(p) ^ h, hi = fxh_read32(p + 4);
+        h = t[7][lo & 255u] ^ t[6][(lo >> 8) & 255u] ^ t[5][(lo >> 16) & 255u] ^ t[4][lo >> 24] ^
+            t[3][hi & 255u] ^ t[2][(hi >> 8) & 255u] ^ t[1][(hi >> 16) & 255u] ^ t[0][hi >> 24];
+    }
+    for (; n; --n) h = t[0][(h ^ *p++) & 255u] ^ (h >> 8);
+    return h;
+}
+
+/* x86 with PCLMULQDQ: the bulk is folded 64 bytes at a time with carry-less
+ * multiplication, then the one 16-byte remainder goes through the tables
+ * (from a zero register: folding keeps the remainder congruent to the whole).
+ * The instruction is looked up at run time unless the target has it; any
+ * other processor, compiler or build (wasm) takes slicing-by-8 throughout.
+ * Both give the same register. */
+#if !defined(FX_HASH_NO_SIMD) && (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
+#define CRC_CLMUL 1
+#include <immintrin.h>
+#if !defined(__PCLMUL__)
+#include <cpuid.h>
+#endif
+static int crc_clmul_available(void) {
+#if defined(__PCLMUL__)
+    return 1;
+#else
+    static int known; /* 0 unknown, 1 no, 2 yes; every thread stores the same */
+    int state = __atomic_load_n(&known, __ATOMIC_RELAXED);
+    if (!state) {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        state = __get_cpuid(1, &a, &b, &c, &d) && (c & bit_PCLMUL) ? 2 : 1;
+        __atomic_store_n(&known, state, __ATOMIC_RELAXED);
+    }
+    return state == 2;
+#endif
+}
+__attribute__((target("pclmul,sse2")))
+static inline __m128i crc_fold16(__m128i x, __m128i k) {
+    return _mm_xor_si128(_mm_clmulepi64_si128(x, k, 0x00), _mm_clmulepi64_si128(x, k, 0x11));
+}
+/* n is a multiple of 16 and at least 64. Returns the register after p[0..n). */
+__attribute__((target("pclmul,sse2")))
+static uint32_t crc_clmul(uint32_t h, const uint8_t *p, size_t n, const uint64_t *fold, const uint32_t (*t)[256]) {
+    __m128i x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i *)p), _mm_cvtsi32_si128((int)h));
+    __m128i x1 = _mm_loadu_si128((const __m128i *)(p + 16));
+    __m128i x2 = _mm_loadu_si128((const __m128i *)(p + 32));
+    __m128i x3 = _mm_loadu_si128((const __m128i *)(p + 48));
+    p += 64; n -= 64;
+    const __m128i by4 = _mm_set_epi64x((long long)fold[1], (long long)fold[0]);
+    for (; n >= 64; p += 64, n -= 64) {
+        x0 = _mm_xor_si128(crc_fold16(x0, by4), _mm_loadu_si128((const __m128i *)p));
+        x1 = _mm_xor_si128(crc_fold16(x1, by4), _mm_loadu_si128((const __m128i *)(p + 16)));
+        x2 = _mm_xor_si128(crc_fold16(x2, by4), _mm_loadu_si128((const __m128i *)(p + 32)));
+        x3 = _mm_xor_si128(crc_fold16(x3, by4), _mm_loadu_si128((const __m128i *)(p + 48)));
+    }
+    const __m128i by1 = _mm_set_epi64x((long long)fold[3], (long long)fold[2]);
+    x1 = _mm_xor_si128(crc_fold16(x0, by1), x1);
+    x2 = _mm_xor_si128(crc_fold16(x1, by1), x2);
+    x3 = _mm_xor_si128(crc_fold16(x2, by1), x3);
+    for (; n; p += 16, n -= 16) x3 = _mm_xor_si128(crc_fold16(x3, by1), _mm_loadu_si128((const __m128i *)p));
+    uint8_t rest[16];
+    _mm_storeu_si128((__m128i *)rest, x3);
+    return crc_slice8(0, rest, sizeof rest, t);
+}
+#endif
+
+/* h is the running (inverted) register, as kept in lanes[0]. */
+static uint32_t crc_bytes(uint32_t h, const uint8_t *p, size_t n, uint32_t polynomial) {
+    crc_tables tables;
+    if (!crc_builtin(polynomial, &tables)) {
+        for (size_t i = 0; i < n; ++i) {
+            h ^= p[i];
+            for (unsigned bit = 0; bit < 8; ++bit) h = (h >> 1) ^ ((0u - (h & 1u)) & polynomial);
+        }
+        return h;
+    }
+#if defined(CRC_CLMUL)
+    if (n >= 128 && crc_clmul_available()) {
+        const size_t bulk = n & ~(size_t)15;
+        h = crc_clmul(h, p, bulk, tables.fold, tables.slices);
+        p += bulk; n -= bulk;
+    }
+#endif
+    return crc_slice8(h, p, n, tables.slices);
+}
 
 uint32_t fx_hash_abi_version(void) { return FX_HASH_ABI_VERSION; }
 size_t fx_hash_state_size(void) { return sizeof(fx_hash_state); }
@@ -58,8 +144,8 @@ int fx_hash_init_seed(fx_hash_state *s, fx_hash_algorithm algorithm, uint64_t se
     case FX_HASH_FNV1A32: case FX_HASH_MURMUR3: s->lanes[0] = (uint32_t)seed; break;
     case FX_HASH_FNV1A64: s->lanes[0] = seed; break;
     case FX_HASH_XX64:
-        s->lanes[0] = seed + P1 + P2; s->lanes[1] = seed + P2;
-        s->lanes[2] = seed; s->lanes[3] = seed - P1;
+        s->lanes[0] = seed + FXH_P1 + FXH_P2; s->lanes[1] = seed + FXH_P2;
+        s->lanes[2] = seed; s->lanes[3] = seed - FXH_P1;
         break;
     case FX_HASH_CRC32: case FX_HASH_CRC32C: case FX_HASH_CRC32_KOOPMAN:
         s->lanes[0] = (uint32_t)~(uint32_t)seed;
@@ -82,14 +168,8 @@ void fx_hash_update(fx_hash_state *s, const void *bytes, size_t length) {
     if (length == 0) return; /* Also permits NULL without pointer arithmetic. */
     s->total += length;
     switch (s->algorithm) {
-    case FX_HASH_FNV1A32: {
-        uint32_t h = (uint32_t)s->lanes[0];
-        for (size_t i = 0; i < length; ++i) h = (h ^ p[i]) * UINT32_C(0x01000193);
-        s->lanes[0] = h; return;
-    }
-    case FX_HASH_FNV1A64:
-        for (size_t i = 0; i < length; ++i) s->lanes[0] = (s->lanes[0] ^ p[i]) * UINT64_C(0x100000001B3);
-        return;
+    case FX_HASH_FNV1A32: s->lanes[0] = fxh_fnv1a32((uint32_t)s->lanes[0], p, length); return;
+    case FX_HASH_FNV1A64: s->lanes[0] = fxh_fnv1a64(s->lanes[0], p, length); return;
     case FX_HASH_MURMUR3: case FX_HASH_XX64: {
         const uint32_t block = s->algorithm == FX_HASH_MURMUR3 ? 4 : 32;
         if (s->buffered) {
@@ -98,30 +178,20 @@ void fx_hash_update(fx_hash_state *s, const void *bytes, size_t length) {
             memcpy(s->buffer + s->buffered, p, take);
             s->buffered += (uint32_t)take; p += take; length -= take;
             if (s->buffered < block) return;
-            if (block == 4) murmur_block(s, s->buffer); else xx_block(s, s->buffer);
+            if (block == 4) murmur_blocks(s, s->buffer, 1); else xx_blocks(s, s->buffer, 1);
             s->buffered = 0;
         }
-        while (length >= block) {
-            if (block == 4) murmur_block(s, p); else xx_block(s, p);
-            p += block; length -= block;
+        const size_t blocks = length / block;
+        if (blocks) {
+            if (block == 4) murmur_blocks(s, p, blocks); else xx_blocks(s, p, blocks);
+            p += blocks * block; length -= blocks * block;
         }
         if (length) memcpy(s->buffer, p, length);
         s->buffered = (uint32_t)length; return;
     }
-    case FX_HASH_CRC32: case FX_HASH_CRC32C: case FX_HASH_CRC32_KOOPMAN: case CUSTOM_CRC: {
-        uint32_t h = (uint32_t)s->lanes[0], polynomial = (uint32_t)s->seed;
-        const uint32_t *table = polynomial == FX_HASH_CRC_IEEE ? crc_ieee :
-            polynomial == FX_HASH_CRC_CASTAGNOLI ? crc_castagnoli :
-            polynomial == FX_HASH_CRC_KOOPMAN ? crc_koopman : NULL;
-        for (size_t i = 0; i < length; ++i) {
-            if (table) h = table[(h ^ p[i]) & 255] ^ (h >> 8);
-            else {
-                h ^= p[i];
-                for (unsigned bit = 0; bit < 8; ++bit) h = (h >> 1) ^ ((0u - (h & 1u)) & polynomial);
-            }
-        }
-        s->lanes[0] = h; return;
-    }
+    case FX_HASH_CRC32: case FX_HASH_CRC32C: case FX_HASH_CRC32_KOOPMAN: case CUSTOM_CRC:
+        s->lanes[0] = crc_bytes((uint32_t)s->lanes[0], p, length, (uint32_t)s->seed);
+        return;
     default: return; /* Only reachable if the caller ignored failed init. */
     }
 }
@@ -132,23 +202,12 @@ uint64_t fx_hash_final(const fx_hash_state *s) {
     case FX_HASH_MURMUR3: {
         uint32_t h = (uint32_t)s->lanes[0], tail = 0;
         for (uint32_t i = 0; i < s->buffered; ++i) tail |= (uint32_t)s->buffer[i] << (8 * i);
-        if (s->buffered) h ^= murmur_word(tail);
-        return mix32(h ^ (uint32_t)s->total);
+        if (s->buffered) h ^= fxh_murmur_word(tail);
+        return fxh_mix32(h ^ (uint32_t)s->total);
     }
     case FX_HASH_XX64: {
-        uint64_t h;
-        if (s->total >= 32) {
-            h = rot64(s->lanes[0], 1) + rot64(s->lanes[1], 7) + rot64(s->lanes[2], 12) + rot64(s->lanes[3], 18);
-            for (unsigned i = 0; i < 4; ++i) h = (h ^ xx_accumulate(0, s->lanes[i])) * P1 + P4;
-        } else h = s->seed + P5;
-        h += s->total;
-        const uint8_t *p = s->buffer;
-        size_t n = s->buffered;
-        while (n >= 8) { h ^= xx_accumulate(0, read64(p)); h = rot64(h, 27) * P1 + P4; p += 8; n -= 8; }
-        if (n >= 4) { h ^= (uint64_t)read32(p) * P1; h = rot64(h, 23) * P2 + P3; p += 4; n -= 4; }
-        while (n--) { h ^= (uint64_t)*p++ * P5; h = rot64(h, 11) * P1; }
-        h ^= h >> 33; h *= P2; h ^= h >> 29; h *= P3;
-        return h ^ (h >> 32);
+        const uint64_t h = s->total >= 32 ? fxh_xx_lanes(s->lanes[0], s->lanes[1], s->lanes[2], s->lanes[3]) : s->seed + FXH_P5;
+        return fxh_xx_finish(h + s->total, s->buffer, s->buffered);
     }
     case FX_HASH_CRC32: case FX_HASH_CRC32C: case FX_HASH_CRC32_KOOPMAN: case CUSTOM_CRC:
         return (uint32_t)~(uint32_t)s->lanes[0];
@@ -156,61 +215,55 @@ uint64_t fx_hash_final(const fx_hash_state *s) {
     }
 }
 
-#define ONE_SHOT(name, type, alg) \
-    type name(const void *bytes, size_t length) { \
-        fx_hash_state s; (void)fx_hash_init(&s, alg); fx_hash_update(&s, bytes, length); return (type)fx_hash_final(&s); \
-    }
-ONE_SHOT(fx_hash_fnv1a32, uint32_t, FX_HASH_FNV1A32)
-ONE_SHOT(fx_hash_fnv1a64, uint64_t, FX_HASH_FNV1A64)
-ONE_SHOT(fx_hash_crc32, uint32_t, FX_HASH_CRC32)
-ONE_SHOT(fx_hash_crc32c, uint32_t, FX_HASH_CRC32C)
-uint32_t fx_hash_murmur3(const void *p, size_t n, uint32_t seed) {
-    fx_hash_state s; (void)fx_hash_init_seed(&s, FX_HASH_MURMUR3, seed); fx_hash_update(&s, p, n); return (uint32_t)fx_hash_final(&s);
+uint32_t fx_hash_crc32(const void *bytes, size_t length) {
+    return length ? ~crc_bytes(UINT32_MAX, (const uint8_t *)bytes, length, FX_HASH_CRC_IEEE) : 0;
 }
-uint64_t fx_hash_xx64(const void *p, size_t n, uint64_t seed) {
-    fx_hash_state s; (void)fx_hash_init_seed(&s, FX_HASH_XX64, seed); fx_hash_update(&s, p, n); return fx_hash_final(&s);
+uint32_t fx_hash_crc32c(const void *bytes, size_t length) {
+    return length ? ~crc_bytes(UINT32_MAX, (const uint8_t *)bytes, length, FX_HASH_CRC_CASTAGNOLI) : 0;
 }
-uint32_t fx_hash_crc(const void *p, size_t n, uint32_t polynomial) {
-    fx_hash_state s; fx_hash_crc_init_from(&s, polynomial, 0); fx_hash_update(&s, p, n); return (uint32_t)fx_hash_final(&s);
-}
-static uint32_t matrix_apply(const uint32_t matrix[32], uint32_t vector) {
-    uint32_t sum = 0;
-    for (unsigned i = 0; vector; ++i, vector >>= 1) if (vector & 1u) sum ^= matrix[i];
-    return sum;
-}
-static void matrix_square(uint32_t out[32], const uint32_t matrix[32]) {
-    for (unsigned i = 0; i < 32; ++i) out[i] = matrix_apply(matrix, matrix[i]);
-}
-uint32_t fx_hash_crc_combine(uint32_t first, uint32_t second, uint64_t n, uint32_t polynomial) {
-    uint32_t odd[32], even[32];
-    if (n == 0) return first;
-    odd[0] = polynomial;
-    for (unsigned i = 1; i < 32; ++i) odd[i] = UINT32_C(1) << (i - 1);
-    matrix_square(even, odd); matrix_square(odd, even);
-    do {
-        matrix_square(even, odd); if (n & 1u) first = matrix_apply(even, first);
-        n >>= 1; if (!n) break;
-        matrix_square(odd, even); if (n & 1u) first = matrix_apply(odd, first);
-        n >>= 1;
-    } while (n);
-    return first ^ second;
+uint32_t fx_hash_crc(const void *bytes, size_t length, uint32_t polynomial) {
+    return length ? ~crc_bytes(UINT32_MAX, (const uint8_t *)bytes, length, polynomial) : 0;
 }
 
-uint64_t fx_hash_combine_step(uint64_t state, uint64_t value) { return mix64(state * FX_HASH_COMBINE_EMPTY ^ mix64(value)); }
-uint64_t fx_hash_combine_pair(uint64_t a, uint64_t b) { return fx_hash_combine_step(fx_hash_combine_step(FX_HASH_COMBINE_EMPTY, a), b); }
+/* a * b modulo p, bit 31 holding x^0 (zlib's multmodp). */
+static uint32_t multmodp(uint32_t a, uint32_t b, uint32_t polynomial) {
+    uint32_t m = UINT32_C(1) << 31, product = 0;
+    if (!a) return 0; /* x^k mod x^32 with a zero polynomial */
+    for (;;) {
+        if (a & m) {
+            product ^= b;
+            if ((a & (m - 1)) == 0) break;
+        }
+        m >>= 1;
+        b = b & 1u ? (b >> 1) ^ polynomial : b >> 1;
+    }
+    return product;
+}
+/* Appending n zero bytes multiplies the register by x^(8n) mod p: one product
+ * per set bit of n, from x^(2^k) mod p, which a built-in polynomial has in a
+ * table and any other gets by squaring as far as n reaches. */
+uint32_t fx_hash_crc_combine(uint32_t first, uint32_t second, uint64_t n, uint32_t polynomial) {
+    if (n == 0) return first;
+    const uint32_t *table = crc_powers(polynomial);
+    uint32_t power = UINT32_C(1) << 23; /* x^8: one byte */
+    uint32_t shift = UINT32_C(1) << 31; /* x^0 */
+    for (unsigned k = 3; n; n >>= 1, ++k) {
+        if (table) power = table[k];
+        if (n & 1u) shift = multmodp(power, shift, polynomial);
+        if (!table && n > 1) power = multmodp(power, power, polynomial);
+    }
+    return multmodp(shift, first, polynomial) ^ second;
+}
+
 uint64_t fx_hash_combine_all(const uint64_t *values, size_t count) {
     uint64_t state = FX_HASH_COMBINE_EMPTY;
-    for (size_t i = 0; i < count; ++i) state = fx_hash_combine_step(state, values[i]);
+    for (size_t i = 0; i < count; ++i) state = fxh_combine_step(state, values[i]);
     return state;
 }
-void fx_hash_unordered_init(fx_hash_unordered *s) { s->total = 0; s->count = 0; }
-void fx_hash_unordered_add(fx_hash_unordered *s, uint64_t v) { s->total += mix64(v); ++s->count; }
-void fx_hash_unordered_remove(fx_hash_unordered *s, uint64_t v) { s->total -= mix64(v); --s->count; }
-uint64_t fx_hash_unordered_final(const fx_hash_unordered *s) { return mix64(FX_HASH_COMBINE_EMPTY ^ s->total ^ s->count * FX_HASH_COMBINE_EMPTY); }
 uint64_t fx_hash_combine_unordered(const uint64_t *values, size_t count) {
-    fx_hash_unordered s; fx_hash_unordered_init(&s);
-    for (size_t i = 0; i < count; ++i) fx_hash_unordered_add(&s, values[i]);
-    return fx_hash_unordered_final(&s);
+    uint64_t total = 0;
+    for (size_t i = 0; i < count; ++i) total += fxh_mix64(values[i]);
+    return fxh_mix64(FX_HASH_COMBINE_EMPTY ^ total ^ (uint64_t)count * FX_HASH_COMBINE_EMPTY);
 }
 
 static int valid_state(const fx_hash_state *s) {

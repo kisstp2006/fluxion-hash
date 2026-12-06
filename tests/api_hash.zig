@@ -216,3 +216,41 @@ test "Stream hashes what is written through it" {
     try seeded.writer().writeAll(" and half");
     try testing.expectEqual(Xx64.hashSeed(9, "half and half"), seeded.final());
 }
+
+test "one-shot hashes match the streaming state at every length" {
+    var bytes: [300]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(0x0a11_1e57);
+    prng.random().bytes(&bytes);
+    inline for (.{ Fnv1a32, Fnv1a64, Murmur3, Xx64 }) |T| {
+        for (0..bytes.len + 1) |n| {
+            const input = bytes[0..n];
+            var s: T = .init();
+            s.update(input[0 .. n / 3]);
+            s.update(input[n / 3 ..]);
+            try testing.expectEqual(s.final(), T.hash(input));
+            inline for (.{ 0, 1, 0x9E3779B9 }) |seed| {
+                var seeded: T = .initSeed(seed);
+                for (input) |byte| seeded.update(&.{byte});
+                try testing.expectEqual(seeded.final(), T.hashSeed(seed, input));
+            }
+        }
+    }
+}
+
+test "value hashing gathers bytes without changing the digest" {
+    // Long enough on both sides of the gathering buffer: a field that fits,
+    // one that overflows it, and one longer than it.
+    var long: [700]u8 = undefined;
+    for (&long, 0..) |*b, i| b.* = @truncate(i *% 7);
+    const Record = struct { a: u32, name: []const u8, b: ?u16, tail: []const u8, c: i64 };
+    const record: Record = .{ .a = 0xA1B2C3D4, .name = long[0..200], .b = 0x55AA, .tail = &long, .c = -3 };
+    var expected: Xx64 = .init();
+    expected.update(&.{ 0xD4, 0xC3, 0xB2, 0xA1 });
+    expected.update(std.mem.asBytes(&std.mem.nativeToLittle(usize, 200)));
+    expected.update(long[0..200]);
+    expected.update(&.{ 1, 0xAA, 0x55 });
+    expected.update(std.mem.asBytes(&std.mem.nativeToLittle(usize, long.len)));
+    expected.update(&long);
+    expected.update(std.mem.asBytes(&std.mem.nativeToLittle(i64, -3)));
+    try testing.expectEqual(expected.final(), hashValue(Xx64, record, .{}));
+}
