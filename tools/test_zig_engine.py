@@ -32,12 +32,12 @@ fn portHashWalk(b: *std.Build, m: *std.Build.Module, visited: *std.AutoHashMapUn
             const replacement = replacements.getOrPut(b.allocator, child) catch @panic("out of memory");
             if (!replacement.found_existing) {
                 const native = b.createModule(.{
-                    .root_source_file = .{ .cwd_relative = "@HASH@/native/zig/root.zig" },
+                    .root_source_file = .{ .cwd_relative = "@HASH@/src/root.zig" },
                     .target = child.resolved_target, .optimize = child.optimize, .link_libc = true,
                 });
-                native.addIncludePath(.{ .cwd_relative = "@HASH@/include" });
+                native.addIncludePath(.{ .cwd_relative = "@HASH@/Code/Foundation/Hashing" });
                 native.addCSourceFile(.{
-                    .file = .{ .cwd_relative = "@HASH@/native/fluxion_hash.c" },
+                    .file = .{ .cwd_relative = "@HASH@/Code/Foundation/Hashing/Implementation/fluxion_hash.c" },
                     .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
                 });
                 replacement.value_ptr.* = native;

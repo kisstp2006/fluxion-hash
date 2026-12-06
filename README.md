@@ -225,10 +225,44 @@ index.add(hashing.hashValue(new));
 `zig build example` runs exactly this, on three imaginary assets, and prints
 the numbers as it goes.
 
+## Layout
+
+| Where | What |
+| --- | --- |
+| `Code/Foundation/Hashing/` | The public C header (`fluxion_hash.h`) and its C++ wrapper. |
+| `Code/Foundation/Hashing/Implementation/` | The C core, and what it takes from a C library where there is none (`freestanding/`). |
+| `Code/Foundation/Hashing/Platform/Web/` | The allocator the WebAssembly build exports. |
+| `Code/Foundation/Hashing/C3/` | The C3 module. |
+| `Code/Foundation/Hashing/Managed/` | The C# binding (`Fluxion.Hash`). |
+| `UnitTests/FoundationTest/Hashing/` | The C, C++, WebAssembly, C3 and C# tests. |
+| `src/`, `tests/` | The Zig API over the C core, and its tests and fixtures. |
+
+## From C3
+
+The C3 module is `Code/Foundation/Hashing/C3/fluxion_hash.c3`,
+`module fluxion::foundation::hash`, over the C core in
+`Code/Foundation/Hashing/fluxion_hash.h`; link it against the static library that
+`zig build native` builds (`fluxion_hash_static`). Bytes are slices, a stream
+is a `hash::State`, and a failure is a fault:
+
+```c3
+import fluxion::hash;
+
+ulong h = hash::xx64("fluxion");
+uint c = hash::crc32("123456789");
+
+hash::State s;
+s.init(XX64)!;
+s.update("flu");
+s.update("xion");
+assert(s.final() == h);
+```
+
 ## Build
 
 ```bash
 zig build test        # run the test suite
+zig build test-c3 -Dc3c=path/to/c3c   # the C3 module, against the static library
 zig build example     # build and run the demo tour
 zig build docs        # generate API docs into zig-out/docs
 zig build bench       # time every hasher (-- --out hash.json writes fluxion-bench-v1)

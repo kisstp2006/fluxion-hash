@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { loadHash } from '../web/fluxion_hash.mjs';
+import { loadHash } from '../../../web/fluxion_hash.mjs';
 const runtime=await loadHash(await fs.readFile(process.argv[2]));
 const api=runtime.exports;
 assert.equal(api.fx_hash_abi_version(),2);

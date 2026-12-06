@@ -11,7 +11,7 @@
 # else
 #  define FX_HASH_API __declspec(dllimport)
 # endif
-#elif defined(__GNUC__)
+#elif defined(FX_HASH_SHARED) && defined(FX_HASH_BUILD) && defined(__GNUC__)
 # define FX_HASH_API __attribute__((visibility("default")))
 #else
 # define FX_HASH_API
@@ -68,7 +68,7 @@ FX_HASH_API void fx_hash_update(fx_hash_state *state, const void *bytes, size_t 
 FX_HASH_API uint64_t fx_hash_final(const fx_hash_state *state);
 
 /* The short-key hashes and the combiners are defined in this header so that a
- * caller can inline them; native/fluxion_hash.c compiles every one of them
+ * caller can inline them; Implementation/fluxion_hash.c compiles every one of them
  * once more as an exported symbol, for callers that cannot inline a header
  * (a DLL loaded by .NET, the web build). Neither keeps state: each one gives
  * the same digest as init/update/final over the same bytes. */

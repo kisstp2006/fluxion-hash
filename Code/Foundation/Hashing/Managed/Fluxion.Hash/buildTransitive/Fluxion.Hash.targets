@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
     <FluxionHashRuntimeDir Condition="'$(FluxionHashRuntimeDir)' == '' and Exists('$(MSBuildThisFileDirectory)../runtimes')">$(MSBuildThisFileDirectory)../runtimes</FluxionHashRuntimeDir>
-    <FluxionHashRuntimeDir Condition="'$(FluxionHashRuntimeDir)' == ''">$(MSBuildThisFileDirectory)../../../zig-out/runtimes</FluxionHashRuntimeDir>
+    <FluxionHashRuntimeDir Condition="'$(FluxionHashRuntimeDir)' == ''">$(MSBuildThisFileDirectory)../../../../../../zig-out/runtimes</FluxionHashRuntimeDir>
     <FluxionHashBrowserObject Condition="'$(FluxionHashBrowserObject)' == '' and Exists('$(FluxionHashRuntimeDir)/browser-wasm/native/fluxion_hash.o')">$(FluxionHashRuntimeDir)/browser-wasm/native/fluxion_hash.o</FluxionHashBrowserObject>
-    <FluxionHashBrowserObject Condition="'$(FluxionHashBrowserObject)' == ''">$(MSBuildThisFileDirectory)../../../zig-out/browser-wasm/fluxion_hash.o</FluxionHashBrowserObject>
+    <FluxionHashBrowserObject Condition="'$(FluxionHashBrowserObject)' == ''">$(MSBuildThisFileDirectory)../../../../../../zig-out/browser-wasm/fluxion_hash.o</FluxionHashBrowserObject>
   </PropertyGroup>
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
     <NativeFileReference Include="$(FluxionHashBrowserObject)" />

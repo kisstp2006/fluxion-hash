@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } } while (0)
-#include "fixtures/legacy_values.inc"
+#include "../../../tests/fixtures/legacy_values.inc"
 
 struct input { const char *data; size_t length; int fail; };
 static int read_chunk(void *context, void *buffer, size_t capacity, size_t *length) {

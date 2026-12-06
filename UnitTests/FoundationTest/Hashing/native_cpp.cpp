@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
-#include "fixtures/legacy_values.inc"
+#include "../../../tests/fixtures/legacy_values.inc"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 struct Record { std::string_view name; uint16_t number; std::optional<float> optional; };
 auto hash_fields(const Record &v) { return std::tie(v.name, v.number, v.optional); }

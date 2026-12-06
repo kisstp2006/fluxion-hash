@@ -61,4 +61,4 @@ for name, polynomial in [('ieee', 0xEDB88320), ('castagnoli', 0x82F63B78), ('koo
     for start in range(0, 67, 4):
         parts.append('    ' + ', '.join(f'UINT32_C(0x{x:08X})' for x in powers[start:start + 4]) + ',')
     parts.append('};')
-(Path(__file__).resolve().parents[1] / 'native/crc_tables.inc').write_text('\n'.join(parts) + '\n')
+(Path(__file__).resolve().parents[1] / 'Code/Foundation/Hashing/Implementation/crc_tables.inc').write_text('\n'.join(parts) + '\n')
