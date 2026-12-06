@@ -3,7 +3,7 @@
 #include "fluxion_hash.h"
 #include <stdio.h>
 #include <string.h>
-#include "../../../tests/fixtures/legacy_values.inc"
+#include "../../../Data/UnitTests/Hashing/legacy_values.inc"
 
 struct input { const char *data; size_t length; int fail; };
 static int read_chunk(void *context, void *buffer, size_t capacity, size_t *length) {

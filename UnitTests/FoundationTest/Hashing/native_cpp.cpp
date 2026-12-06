@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
-#include "../../../tests/fixtures/legacy_values.inc"
+#include "../../../Data/UnitTests/Hashing/legacy_values.inc"
 struct Record { std::string_view name; uint16_t number; std::optional<float> optional; };
 auto hash_fields(const Record &v) { return std::tie(v.name, v.number, v.optional); }
 struct Bits { uint64_t low, high; uint32_t count; };

@@ -230,12 +230,14 @@ the numbers as it goes.
 | Where | What |
 | --- | --- |
 | `Code/Foundation/Hashing/` | The public C header (`fluxion_hash.h`) and its C++ wrapper. |
-| `Code/Foundation/Hashing/Implementation/` | The C core, and what it takes from a C library where there is none (`freestanding/`). |
+| `Code/Foundation/Hashing/Implementation/` | The C core. Where there is no C library, it takes that library's headers from fluxion-foundation. |
 | `Code/Foundation/Hashing/Platform/Web/` | The allocator the WebAssembly build exports. |
 | `Code/Foundation/Hashing/C3/` | The C3 module. |
 | `Code/Foundation/Hashing/Managed/` | The C# binding (`Fluxion.Hash`). |
 | `UnitTests/FoundationTest/Hashing/` | The C, C++, WebAssembly, C3 and C# tests. |
-| `src/`, `tests/` | The Zig API over the C core, and its tests and fixtures. |
+| `src/`, `tests/` | The Zig API over the C core, and its tests. |
+| `Tools/` | The build's helper scripts and generators, and the benchmark (`Tools/Bench/`, `zig build bench`). |
+| `Data/` | The examples (`Data/Samples/`) and the tests' fixed inputs (`Data/UnitTests/Hashing/`). |
 
 ## From C3
 

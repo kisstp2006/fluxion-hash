@@ -2,8 +2,8 @@
 const std = @import("std");
 const z = @import("fluxion_hash");
 const c = @import("c");
-const fixtures = @embedFile("fixtures/legacy_hashes.bin");
-const value_fixtures = @embedFile("fixtures/legacy_values.bin");
+const fixtures = @embedFile("legacy_hashes.bin");
+const value_fixtures = @embedFile("legacy_values.bin");
 const seeds = [_]u64{ 0, 42, std.math.maxInt(u64) };
 const types = .{ z.Fnv1a32, z.Fnv1a64, z.Murmur3, z.Xx64 };
 const crc_types = .{ z.Crc32, z.Crc32c, z.crc32.Crc32(.koopman), z.crc32.Crc32(@fromBackingInt(0xA833982B)) };

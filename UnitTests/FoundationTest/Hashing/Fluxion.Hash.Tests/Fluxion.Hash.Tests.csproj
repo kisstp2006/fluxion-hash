@@ -10,6 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../Code/Foundation/Hashing/Managed/Fluxion.Hash/Fluxion.Hash.csproj" />
-    <None Include="../../../../tests/fixtures/legacy_values.bin" Link="legacy_values.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../../Data/UnitTests/Hashing/legacy_values.bin" Link="legacy_values.bin" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

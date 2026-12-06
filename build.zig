@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 
 const std = @import("std");
-const Platform = @import("tools/platform.zig").Platform;
+const Platform = @import("Tools/platform.zig").Platform;
 
 pub fn build(b: *std.Build) void {
     const target = Platform.target(b);
@@ -34,7 +34,7 @@ pub fn build(b: *std.Build) void {
     const example_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     example_mod.addIncludePath(b.path("Code/Foundation/Hashing"));
     useFoundation(b, example_mod);
-    example_mod.addCSourceFile(.{ .file = b.path("examples/demo.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    example_mod.addCSourceFile(.{ .file = b.path("Data/Samples/demo.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     example_mod.linkLibrary(static);
     const example = b.addExecutable(.{ .name = "fluxion-hash-demo", .root_module = example_mod });
     platform.apply(b, example, false);
@@ -69,7 +69,7 @@ pub fn build(b: *std.Build) void {
     bench_lib.addCSourceFile(.{ .file = b.path("Code/Foundation/Hashing/Implementation/fluxion_hash.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     bench_lib.addImport("c", cApi(b, target, bench_optimize));
     const bench = b.addExecutable(.{ .name = "fluxion-hash-bench", .root_module = b.createModule(.{
-        .root_source_file = b.path("bench/bench.zig"),
+        .root_source_file = b.path("Tools/Bench/bench.zig"),
         .target = target,
         .optimize = bench_optimize,
         .imports = &.{.{ .name = "fluxion_hash", .module = bench_lib }},
@@ -179,7 +179,7 @@ fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     const native = b.step("native", "Build native libraries or WebAssembly module and archive");
     native.dependOn(&install_shared.step);
     native.dependOn(&install_static.step);
-    @import("tools/platform.zig").installRuntime(b, shared, native);
+    @import("Tools/platform.zig").installRuntime(b, shared, native);
     b.getInstallStep().dependOn(&install_shared.step);
     b.getInstallStep().dependOn(&install_static.step);
     if (wasm) {
@@ -224,6 +224,8 @@ fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     });
     parity.addIncludePath(b.path("Code/Foundation/Hashing"));
     useFoundation(b, parity);
+    // The frozen digests, embedded by file name.
+    for ([_][]const u8{ "legacy_hashes.bin", "legacy_values.bin" }) |name| parity.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("Data/UnitTests/Hashing/{s}", .{name})) });
     const parity_tests = b.addTest(.{ .name = "hash-parity-tests", .root_module = parity });
     platform.apply(b, parity_tests, false);
     native_tests.dependOn(&b.addRunArtifact(parity_tests).step);
@@ -243,7 +245,7 @@ fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     const python = b.option([]const u8, "python", "Python executable for browser compiler discovery") orelse "python3";
     const emcc = b.option([]const u8, "emcc", "Emscripten compiler (defaults to PATH or the .NET wasm-tools workload)");
     const browser = b.addSystemCommand(&.{python});
-    browser.addFileArg2(b.path("tools/build_browser.py"), .{});
+    browser.addFileArg2(b.path("Tools/build_browser.py"), .{});
     browser.addArgs(&.{ "--dotnet", dotnet });
     if (emcc) |path| browser.addArgs(&.{ "--emcc", path });
     browser.addArg("--source");
@@ -258,7 +260,7 @@ fn addNativePort(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     const browser_object = browser.addOutputFileArg2("fluxion_hash.o", .{});
     b.step("browser-native", "Build the C object for .NET browser-wasm with Emscripten, driven by Zig").dependOn(&b.addInstallFile(browser_object, "browser-wasm/fluxion_hash.o").step);
     const cpp = b.addSystemCommand(&.{python});
-    cpp.addFileArg2(b.path("tools/build_browser.py"), .{});
+    cpp.addFileArg2(b.path("Tools/build_browser.py"), .{});
     cpp.addArgs(&.{ "--dotnet", dotnet });
     if (emcc) |path| cpp.addArgs(&.{ "--emcc", path });
     cpp.addArg("--source");
