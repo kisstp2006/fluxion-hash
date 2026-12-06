@@ -5,16 +5,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(_WIN32) && defined(FX_HASH_SHARED)
-# if defined(FX_HASH_BUILD)
-#  define FX_HASH_API __declspec(dllexport)
-# else
-#  define FX_HASH_API __declspec(dllimport)
-# endif
-#elif defined(FX_HASH_SHARED) && defined(FX_HASH_BUILD) && defined(__GNUC__)
-# define FX_HASH_API __attribute__((visibility("default")))
-#else
+#include "fluxion_basics.h"
+
+#if !defined(FX_HASH_SHARED)
 # define FX_HASH_API
+#elif defined(FX_HASH_BUILD)
+# define FX_HASH_API FX_EXPORT
+#else
+# define FX_HASH_API FX_IMPORT
 #endif
 
 #ifdef __cplusplus
@@ -79,11 +77,7 @@ FX_HASH_API uint64_t fx_hash_final(const fx_hash_state *state);
 #endif
 /* The helpers are always inlined: a translated copy (Zig) inlines only what
  * it is told to. */
-#if defined(__GNUC__)
-# define FXH_INLINE static inline __attribute__((always_inline))
-#else
-# define FXH_INLINE static inline
-#endif
+#define FXH_INLINE static FX_ALWAYS_INLINE
 
 #define FXH_P1 UINT64_C(0x9E3779B185EBCA87)
 #define FXH_P2 UINT64_C(0xC2B2AE3D27D4EB4F)
